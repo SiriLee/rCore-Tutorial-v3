@@ -17,6 +17,7 @@ const LSR_RX_READY: u8 = 1 << 0;
 const LSR_TX_IDLE: u8 = 1 << 5;
 
 static UART_TEST_REPORTED: AtomicBool = AtomicBool::new(false);
+static USER_UART_TEST_REPORTED: AtomicBool = AtomicBool::new(false);
 
 #[inline]
 unsafe fn write_register(offset: usize, value: u8) {
@@ -48,6 +49,15 @@ pub fn enable_receive_interrupt() {
 
 /// 处理一次 UART 外部中断：读空 RX FIFO，并回显每个字符。
 pub fn handle_interrupt() {
+    drain_interrupt(false);
+}
+
+/// Lab 4: the same echo path, but report the Lab 4 acceptance line on `K`.
+pub fn handle_interrupt_user() {
+    drain_interrupt(true);
+}
+
+fn drain_interrupt(user_mode: bool) {
     while unsafe { read_register(LSR) } & LSR_RX_READY != 0 {
         let byte = unsafe { read_register(RHR) };
         match byte {
@@ -61,9 +71,17 @@ pub fn handle_interrupt() {
         }
 
         // 验收标志只打印一次；直接写 UART，避免在中断上下文里争用打印锁。
-        if byte == b'K' && !UART_TEST_REPORTED.swap(true, Ordering::AcqRel) {
-            for character in b"\nlab-3 uart test: PASS byte=K\n" {
-                putchar(*character);
+        if byte == b'K' {
+            if user_mode {
+                if !USER_UART_TEST_REPORTED.swap(true, Ordering::AcqRel) {
+                    for character in b"\nlab-4 user uart: PASS\n" {
+                        putchar(*character);
+                    }
+                }
+            } else if !UART_TEST_REPORTED.swap(true, Ordering::AcqRel) {
+                for character in b"\nlab-3 uart test: PASS byte=K\n" {
+                    putchar(*character);
+                }
             }
         }
     }

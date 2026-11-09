@@ -7,7 +7,7 @@ pub use address::{PhysAddr, PhysPageNum, VirtAddr, VirtPageNum, PAGE_SIZE};
 pub use frame_allocator::{
     frame_alloc, frame_allocator_init, free_frame_count, is_managed, FrameTracker,
 };
-pub use memory_set::{kernel_space_init, kernel_token};
+pub use memory_set::{kernel_map, kernel_space_init, kernel_token};
 pub use page_table::{PageTable, PageTableEntry, PteFlags};
 
 fn pass_text(passed: bool) -> &'static str {

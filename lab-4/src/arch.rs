@@ -91,7 +91,7 @@ pub fn read_stval() -> usize {
 }
 
 #[inline]
-fn read_sstatus() -> usize {
+pub fn read_sstatus() -> usize {
     let value;
     unsafe { asm!("csrr {}, sstatus", out(reg) value) };
     value

@@ -1,12 +1,18 @@
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use super::{PageTable, PhysAddr, PhysPageNum, PteFlags, VirtAddr, VirtPageNum, PAGE_SIZE};
+use crate::process::TRAMPOLINE;
 
 const MEMORY_END: usize = 0x8800_0000;
 const UART_BASE: usize = 0x1000_0000;
 /// PLIC 的 priority、hart 0 S-context enable 与 threshold/claim 三页。
 const PLIC_BASES: [usize; 3] = [0x0c00_0000, 0x0c00_2000, 0x0c20_1000];
 static KERNEL_TOKEN: AtomicUsize = AtomicUsize::new(0);
+static KERNEL_PAGE_TABLE: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" {
+    fn user_vector();
+}
 
 extern "C" {
     fn stext();
@@ -130,6 +136,37 @@ fn check_page(
     Ok(())
 }
 
+/// Map the trampoline page used by user traps. `user_vector` is page aligned
+/// by `trap_user.S`, and the same physical page is mapped into every user
+/// page table at `TRAMPOLINE`; the kernel page table needs it so execution can
+/// continue after switching `satp` back to the kernel token.
+fn map_trampoline(page_table: &mut PageTable) -> Result<(), &'static str> {
+    let physical = (user_vector as *const () as usize) & !(PAGE_SIZE - 1);
+    if physical & (PAGE_SIZE - 1) != 0 {
+        return Err("kernel-space init: trampoline is not page aligned");
+    }
+
+    page_table.map(
+        VirtPageNum(TRAMPOLINE / PAGE_SIZE),
+        PhysPageNum(physical / PAGE_SIZE),
+        PteFlags::R | PteFlags::X,
+    )?;
+
+    let entry = page_table
+        .translate(VirtAddr(TRAMPOLINE).floor())
+        .ok_or("kernel-space init: trampoline is not mapped")?;
+    let flags = entry.flags();
+    if entry.ppn().0 != physical / PAGE_SIZE
+        || !flags.contains(PteFlags::R)
+        || !flags.contains(PteFlags::X)
+        || flags.contains(PteFlags::W)
+        || flags.contains(PteFlags::U)
+    {
+        return Err("kernel-space init: trampoline mapping has unexpected permissions");
+    }
+    Ok(())
+}
+
 /// hart 0 调用一次：建立内核恒等映射，做软件权限自检，然后以 Release 发布 satp token。
 pub fn kernel_space_init() -> Result<(), &'static str> {
     check_layout()?;
@@ -154,6 +191,9 @@ pub fn kernel_space_init() -> Result<(), &'static str> {
             PteFlags::R | PteFlags::W,
         )?;
     }
+    // The shared trampoline lives outside the identity-mapped kernel image at
+    // the fixed user-trap entry address.
+    map_trampoline(&mut page_table)?;
 
     // 代表页权限自检：代码 R-X、只读数据 R--、数据/BSS R-W、UART/PLIC R-W，且都不设 U。
     check_page(
@@ -201,12 +241,17 @@ pub fn kernel_space_init() -> Result<(), &'static str> {
     for base in PLIC_BASES {
         check_no_write_execute(&page_table, base, base + PAGE_SIZE)?;
     }
+    check_no_write_execute(&page_table, TRAMPOLINE, TRAMPOLINE + PAGE_SIZE)?;
 
     // 每次页表写必须对随后读到 token 的其它 hart 可见，再发布。
     unsafe {
         core::arch::asm!("fence");
     }
     let token = (8usize << 60) | page_table.root_ppn().0;
+    KERNEL_PAGE_TABLE.store(
+        &mut page_table as *mut PageTable as usize,
+        Ordering::Release,
+    );
     KERNEL_TOKEN.store(token, Ordering::Release);
     // 页表必须终身有效：先发布再 forget，否则 root 与中间页会被 Drop 回空闲链表。
     core::mem::forget(page_table);
@@ -236,4 +281,25 @@ fn check_no_write_execute(
 
 pub fn kernel_token() -> usize {
     KERNEL_TOKEN.load(Ordering::Acquire)
+}
+
+/// Add a leaf mapping to the already published kernel page table.
+///
+/// Lab 4 uses this to map `TRAP_CONTEXT` at the same virtual address in the
+/// kernel page table, so the trampoline can pass that address to the Rust
+/// handler after switching `satp`. Only hart 0 may call this during startup.
+pub fn kernel_map(vpn: VirtPageNum, ppn: PhysPageNum, flags: PteFlags) -> Result<(), &'static str> {
+    let pointer = KERNEL_PAGE_TABLE.load(Ordering::Acquire);
+    if pointer == 0 {
+        return Err("kernel map: page table is not published");
+    }
+    // Safety: the pointer comes from the leaked PageTable in
+    // `kernel_space_init`; it stays valid for the whole kernel lifetime and
+    // only hart 0 mutates the table during process construction.
+    let page_table = unsafe { &mut *(pointer as *mut PageTable) };
+    page_table.map(vpn, ppn, flags)?;
+    unsafe {
+        core::arch::asm!("sfence.vma");
+    }
+    Ok(())
 }

@@ -13,13 +13,19 @@ mod arch;
 mod console;
 mod mm;
 mod plic;
+mod process;
 mod sync;
+mod task_context;
 mod timer;
 mod trap;
+mod trap_user;
 mod uart;
+mod user_image;
 
 core::arch::global_asm!(include_str!("entry.S"));
 core::arch::global_asm!(include_str!("trap.S"));
+core::arch::global_asm!(include_str!("trap_user.S"));
+core::arch::global_asm!(include_str!("switch.S"));
 
 #[no_mangle]
 extern "C" fn start(hart_id: usize) -> ! {
@@ -114,6 +120,10 @@ extern "C" fn rust_main() -> ! {
             arch::wait_for_interrupt();
         }
         println!("lab-3 timer test: PASS ticks={}", timer::ticks());
+
+        // Lab 4: only hart 0 enters the single first user process. Hart 1
+        // keeps servicing delegated timer interrupts in the kernel trap path.
+        process::start();
     }
 
     loop {

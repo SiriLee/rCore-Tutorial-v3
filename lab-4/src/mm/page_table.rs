@@ -110,6 +110,11 @@ impl PageTable {
         self.root_ppn
     }
 
+    /// Sv39 `satp` value (`MODE=8`, ASID=0) for this page table.
+    pub fn token(&self) -> usize {
+        (8usize << 60) | self.root_ppn.0
+    }
+
     fn alloc_frame(&mut self) -> Option<PhysPageNum> {
         if self.frame_count >= MAX_PAGE_TABLE_FRAMES {
             return None;
