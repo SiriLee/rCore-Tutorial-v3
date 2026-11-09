@@ -572,6 +572,71 @@ pub fn install(process: UserProcess) {
     }
 }
 
+fn elf_reject_test() -> bool {
+    fn rejects(data: &[u8]) -> bool {
+        UserProcess::from_elf(data).is_err()
+    }
+
+    let before = mm::free_frame_count();
+    if !rejects(&[]) || !rejects(&user_image::USER_ELF[..64]) {
+        return false;
+    }
+
+    let mut image = [0u8; user_image::USER_ELF_LEN];
+    image.copy_from_slice(user_image::USER_ELF);
+
+    let mut bad = image;
+    bad[0] = 0; // bad magic
+    if !rejects(&bad) {
+        return false;
+    }
+
+    let mut bad = image;
+    bad[4] = 1; // ELF32
+    if !rejects(&bad) {
+        return false;
+    }
+
+    let mut bad = image;
+    bad[18..20].copy_from_slice(&0u16.to_le_bytes()); // wrong machine
+    if !rejects(&bad) {
+        return false;
+    }
+
+    let mut bad = image;
+    bad[32..40].copy_from_slice(&0x1000u64.to_le_bytes()); // phoff out of range
+    if !rejects(&bad) {
+        return false;
+    }
+
+    let mut bad = image;
+    bad[68..72].copy_from_slice(&7u32.to_le_bytes()); // W|X segment
+    if !rejects(&bad) {
+        return false;
+    }
+
+    let mut bad = image;
+    bad[96..104].copy_from_slice(&0x200u64.to_le_bytes()); // filesz > memsz
+    if !rejects(&bad) {
+        return false;
+    }
+
+    let mut bad = image;
+    bad[24..32].copy_from_slice(&0x2000u64.to_le_bytes()); // entry outside LOAD
+    if !rejects(&bad) {
+        return false;
+    }
+
+    let mut bad = image;
+    bad[72..80].copy_from_slice(&0x80u64.to_le_bytes()); // file range out of bounds
+    bad[96..104].copy_from_slice(&0x100u64.to_le_bytes());
+    if !rejects(&bad) {
+        return false;
+    }
+
+    mm::free_frame_count() == before
+}
+
 fn halt() -> ! {
     loop {
         crate::arch::wait_for_interrupt();
@@ -582,6 +647,12 @@ fn halt() -> ! {
 ///
 /// Only hart 0 runs this path; hart 1 remains in the kernel trap loop.
 pub fn start() -> ! {
+    if !elf_reject_test() {
+        println!("lab-4 elf reject test: FAIL");
+        halt();
+    }
+    println!("lab-4 elf reject test: PASS");
+
     let process = match UserProcess::from_elf(user_image::USER_ELF) {
         Ok(process) => process,
         Err(error) => {

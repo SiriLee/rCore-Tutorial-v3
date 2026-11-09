@@ -18,6 +18,9 @@ const ELF_HEADER_SIZE: usize = 64;
 const ELF_PROGRAM_HEADER_SIZE: usize = 56;
 const CODE_OFFSET: usize = ELF_HEADER_SIZE + ELF_PROGRAM_HEADER_SIZE;
 const IMAGE_SIZE: usize = CODE_OFFSET + 4 * core::mem::size_of::<u32>();
+
+/// Length of the embedded image, exposed for malformed-ELF self-tests.
+pub const USER_ELF_LEN: usize = IMAGE_SIZE;
 const SEGMENT_MEMSZ: usize = 0x100;
 
 const USER_CODE: [u32; 4] = [
