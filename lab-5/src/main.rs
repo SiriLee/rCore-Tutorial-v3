@@ -113,6 +113,10 @@ extern "C" fn rust_main() -> ! {
     }
     println!("hart {} traps enabled", hart_id);
 
+    // Both harts must participate in the node-pool barrier before hart 1
+    // settles into its idle loop.
+    mmap::pool_hart_test(hart_id);
+
     if hart_id == 0 {
         let context_ok = trap::context_layout_ok();
         println!(

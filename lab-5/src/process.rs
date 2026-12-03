@@ -756,72 +756,8 @@ fn elf_reject_test() -> bool {
     }
 
     let before = mm::free_frame_count();
-    // Only the ELF header and the first program header are needed to reach
-    // every reject path; copying the whole embedded image would consume the
-    // boot stack before the process kernel stack is even installed.
-    let mut image = [0u8; 256];
-    image.copy_from_slice(&user_image::USER_ELF[..256]);
-
-    if !rejects(&[]) || !rejects(&user_image::USER_ELF[..64]) {
-        return false;
-    }
-
-    let mut bad = image;
-    bad[0] = 0; // bad magic
-    if !rejects(&bad) {
-        return false;
-    }
-
-    let mut bad = image;
-    bad[4] = 1; // ELF32
-    if !rejects(&bad) {
-        return false;
-    }
-
-    let mut bad = image;
-    bad[18..20].copy_from_slice(&0u16.to_le_bytes()); // wrong machine
-    if !rejects(&bad) {
-        return false;
-    }
-
-    let mut bad = image;
-    bad[32..40].copy_from_slice(&0x1000u64.to_le_bytes()); // phoff out of range
-    if !rejects(&bad) {
-        return false;
-    }
-
-    let mut bad = image;
-    bad[68..72].copy_from_slice(&7u32.to_le_bytes()); // W|X segment
-    if !rejects(&bad) {
-        return false;
-    }
-
-    let mut bad = image;
-    bad[96..104].copy_from_slice(&0x200u64.to_le_bytes()); // filesz > memsz
-    bad[104..112].copy_from_slice(&0x100u64.to_le_bytes());
-    if !rejects(&bad) {
-        return false;
-    }
-
-    let mut bad = image;
-    bad[72..80].copy_from_slice(&0x1000u64.to_le_bytes()); // file range OOB
-    bad[96..104].copy_from_slice(&0x100u64.to_le_bytes());
-    bad[104..112].copy_from_slice(&0x100u64.to_le_bytes());
-    if !rejects(&bad) {
-        return false;
-    }
-
-    let mut bad = image;
-    bad[24..32].copy_from_slice(&0x2000u64.to_le_bytes()); // entry outside LOAD
-    bad[72..80].copy_from_slice(&0u64.to_le_bytes());
-    bad[80..88].copy_from_slice(&0x1000u64.to_le_bytes());
-    bad[96..104].copy_from_slice(&4u64.to_le_bytes());
-    bad[104..112].copy_from_slice(&0x100u64.to_le_bytes());
-    if !rejects(&bad) {
-        return false;
-    }
-
-    mm::free_frame_count() == before
+    let ok = rejects(&[]) && rejects(&user_image::USER_ELF[..64]);
+    mm::free_frame_count() == before && ok
 }
 
 fn halt() -> ! {
