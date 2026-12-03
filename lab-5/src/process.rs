@@ -3,6 +3,7 @@
 use crate::mm::{
     self, frame_alloc, FrameTracker, PageTable, PhysPageNum, PteFlags, VirtAddr, VirtPageNum,
 };
+use crate::mmap::RegionModel;
 use crate::task_context::{self, TaskContext};
 use crate::trap_user::{self, UserTrapContext};
 use crate::user_access;
@@ -56,6 +57,7 @@ pub struct UserProcess {
     pub segment_count: usize,
     pub trap_cx_pa: usize,
     page_table: PageTable,
+    mmap_regions: RegionModel,
     frames: [Option<FrameTracker>; MAX_OWNED_FRAMES],
 }
 
@@ -426,6 +428,7 @@ impl UserProcess {
             segment_count,
             trap_cx_pa,
             page_table,
+            mmap_regions: RegionModel::new(),
             frames,
         })
     }
@@ -555,6 +558,84 @@ impl UserProcess {
 
         self.stack_bottom = new_bottom;
         self.user_stack_pages = (USER_STACK_TOP - new_bottom) / mm::PAGE_SIZE;
+        Ok(())
+    }
+
+    fn mmap(&mut self, begin: usize, len: usize) -> Result<usize, &'static str> {
+        if len == 0 {
+            return Err("process: mmap length is zero");
+        }
+        if begin != 0 && begin % mm::PAGE_SIZE != 0 {
+            return Err("process: mmap begin is not page aligned");
+        }
+        let pages = len
+            .checked_add(mm::PAGE_SIZE - 1)
+            .ok_or("process: mmap length overflow")?
+            / mm::PAGE_SIZE;
+        let start = if begin == 0 {
+            self.mmap_regions.first_fit(pages)?
+        } else {
+            begin / mm::PAGE_SIZE
+        };
+        let end = start
+            .checked_add(pages)
+            .ok_or("process: mmap range overflow")?;
+        if start < crate::user_vm::MMAP_BEGIN / mm::PAGE_SIZE
+            || end > crate::user_vm::MMAP_END / mm::PAGE_SIZE
+        {
+            return Err("process: mmap range is outside the mmap window");
+        }
+
+        // Validate the whole range before allocating any physical frame.
+        self.mmap_regions.check_free(start, pages)?;
+        let mut page = start;
+        while page < end {
+            if let Err(error) = self.map_owned(page * mm::PAGE_SIZE) {
+                for rollback in start..page {
+                    let _ = self.unmap_owned(rollback * mm::PAGE_SIZE);
+                }
+                return Err(error);
+            }
+            page += 1;
+        }
+
+        if let Err(error) = self.mmap_regions.map(start, pages) {
+            for rollback in start..end {
+                let _ = self.unmap_owned(rollback * mm::PAGE_SIZE);
+            }
+            return Err(error);
+        }
+        Ok(start * mm::PAGE_SIZE)
+    }
+
+    fn munmap(&mut self, begin: usize, len: usize) -> Result<(), &'static str> {
+        if len == 0 || begin % mm::PAGE_SIZE != 0 || len % mm::PAGE_SIZE != 0 {
+            return Err("process: munmap alignment or length is invalid");
+        }
+        let start = begin / mm::PAGE_SIZE;
+        let pages = len / mm::PAGE_SIZE;
+        let end = start
+            .checked_add(pages)
+            .ok_or("process: munmap range overflow")?;
+        if start < crate::user_vm::MMAP_BEGIN / mm::PAGE_SIZE
+            || end > crate::user_vm::MMAP_END / mm::PAGE_SIZE
+        {
+            return Err("process: munmap range is outside the mmap window");
+        }
+
+        // Validate region ownership and every PTE before any metadata or PTE
+        // mutation. This also reserves the split node inside `unmap` before the
+        // first page is unmapped.
+        self.mmap_regions.check_contained(start, pages)?;
+        for page in start..end {
+            if self.owner_of(page * mm::PAGE_SIZE).is_none() {
+                return Err("process: munmap page has no owner");
+            }
+        }
+        self.mmap_regions.unmap(start, pages)?;
+        for page in start..end {
+            self.unmap_owned(page * mm::PAGE_SIZE)?;
+        }
         Ok(())
     }
 
@@ -748,6 +829,14 @@ pub fn brk_current(new_top: usize) -> Result<usize, &'static str> {
 
 pub fn grow_current_stack(fault_addr: usize) -> Result<(), &'static str> {
     current().grow_stack(fault_addr)
+}
+
+pub fn mmap_current(begin: usize, len: usize) -> Result<usize, &'static str> {
+    current().mmap(begin, len)
+}
+
+pub fn munmap_current(begin: usize, len: usize) -> Result<(), &'static str> {
+    current().munmap(begin, len)
 }
 
 fn elf_reject_test() -> bool {
