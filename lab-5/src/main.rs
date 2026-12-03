@@ -12,15 +12,19 @@ mod arch;
 #[macro_use]
 mod console;
 mod mm;
+mod mmap;
 mod plic;
 mod process;
 mod sync;
+mod syscall;
 mod task_context;
 mod timer;
 mod trap;
 mod trap_user;
 mod uart;
+mod user_access;
 mod user_image;
+mod user_vm;
 
 core::arch::global_asm!(include_str!("entry.S"));
 core::arch::global_asm!(include_str!("trap.S"));

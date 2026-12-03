@@ -5,6 +5,7 @@ use crate::mm::{
 };
 use crate::task_context::{self, TaskContext};
 use crate::trap_user::{self, UserTrapContext};
+use crate::user_access;
 use crate::user_image;
 
 /// Fixed virtual address layout shared by Rust and `trap_user.S`.
@@ -43,6 +44,7 @@ static mut CURRENT: Option<UserProcess> = None;
 
 pub struct UserProcess {
     pub pid: usize,
+    pub heap_base: usize,
     pub heap_top: usize,
     pub user_stack_pages: usize,
     pub user_stack_top: usize,
@@ -415,6 +417,7 @@ impl UserProcess {
 
         Ok(Self {
             pid: 0,
+            heap_base: max_end,
             heap_top: max_end,
             user_stack_pages: USER_STACK_PAGES,
             user_stack_top: user_sp,
@@ -582,6 +585,41 @@ pub fn install(process: UserProcess) {
     unsafe {
         *core::ptr::addr_of_mut!(CURRENT) = Some(process);
     }
+}
+
+pub fn copy_to_user(address: usize, source: &[u8]) -> Result<(), &'static str> {
+    let process = current();
+    user_access::copy_to_user(&process.page_table, address, source)
+}
+
+pub fn copy_from_user(address: usize, destination: &mut [u8]) -> Result<(), &'static str> {
+    let process = current();
+    user_access::copy_from_user(&process.page_table, address, destination)
+}
+
+pub fn copy_string_from_user(
+    address: usize,
+    destination: &mut [u8],
+) -> Result<usize, &'static str> {
+    let process = current();
+    user_access::copy_string_from_user(&process.page_table, address, destination)
+}
+
+/// Leaf permissions for `address`, or `None` when it is not user-mapped.
+pub fn user_page_flags(address: usize) -> Option<PteFlags> {
+    let process = current();
+    process
+        .page_table
+        .translate(VirtAddr(address).floor())
+        .map(|entry| entry.flags())
+}
+
+/// Whether `[address, address + len)` lies inside the current heap range.
+pub fn heap_contains(address: usize, len: usize) -> bool {
+    let process = current();
+    address
+        .checked_add(len)
+        .is_some_and(|end| address >= process.heap_base && end <= process.heap_top)
 }
 
 fn elf_reject_test() -> bool {

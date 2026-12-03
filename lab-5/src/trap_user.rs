@@ -2,12 +2,12 @@
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::{arch, plic, process, timer, uart};
-
-pub const SYS_HELLOWORLD: usize = 1;
+use crate::{arch, plic, process, syscall, timer, uart, user_vm};
 
 const SCAUSE_INTERRUPT: usize = 1usize << (usize::BITS - 1);
 const EXC_USER_ECALL: usize = 8;
+const EXC_LOAD_PAGE_FAULT: usize = 13;
+const EXC_STORE_PAGE_FAULT: usize = 15;
 const INT_S_SUPERVISOR_SOFTWARE: usize = 1;
 const INT_S_SUPERVISOR_EXTERNAL: usize = 9;
 
@@ -17,7 +17,6 @@ const SSTATUS_SIE: usize = 1 << 1;
 
 const USER_TIMER_TARGET: usize = 3;
 
-static HELLO_COUNT: AtomicUsize = AtomicUsize::new(0);
 static USER_TICKS: AtomicUsize = AtomicUsize::new(0);
 
 #[repr(C)]
@@ -94,25 +93,34 @@ pub extern "C" fn user_trap_handler(context: &mut UserTrapContext) -> ! {
         // Advance past `ecall` before looking at the syscall number, so the
         // same ecall cannot execute twice after `sret`.
         context.sepc = context.sepc.wrapping_add(4);
-        match context.x[17] {
-            SYS_HELLOWORLD => {
-                println!("proczero: hello world!");
-                let count = HELLO_COUNT.fetch_add(1, Ordering::AcqRel) + 1;
-                if count == 2 {
-                    println!("lab-4 user syscall: PASS");
-                }
-                context.x[10] = 0;
-            }
-            number => println!("lab-4 unsupported syscall: {}", number),
-        }
+        context.x[10] = syscall::dispatch(context) as usize;
         trap_return();
+    }
+
+    if !is_interrupt && (code == EXC_LOAD_PAGE_FAULT || code == EXC_STORE_PAGE_FAULT) {
+        let fault = arch::read_stval();
+        match user_vm::grow_stack(fault) {
+            Ok(()) => {
+                syscall::report_stack_growth();
+                trap_return();
+            }
+            Err(error) => {
+                println!(
+                    "lab-5 invalid stack fault: {} scause={:#x} sepc={:#x} stval={:#x}",
+                    error, scause, context.sepc, fault
+                );
+                loop {
+                    arch::wait_for_interrupt();
+                }
+            }
+        }
     }
 
     if is_interrupt && code == INT_S_SUPERVISOR_SOFTWARE {
         timer::update(arch::hart_id());
         let ticks = USER_TICKS.fetch_add(1, Ordering::AcqRel) + 1;
         if ticks == USER_TIMER_TARGET {
-            println!("lab-4 user timer: PASS");
+            println!("lab-5 user timer: PASS");
         }
         trap_return();
     }
@@ -122,7 +130,7 @@ pub extern "C" fn user_trap_handler(context: &mut UserTrapContext) -> ! {
         if irq == plic::UART_IRQ {
             uart::handle_interrupt_user();
         } else if irq != 0 {
-            println!("lab-4 unknown external interrupt: irq={}", irq);
+            println!("lab-5 unknown external interrupt: irq={}", irq);
         }
         if irq != 0 {
             plic::complete(irq);
@@ -131,7 +139,7 @@ pub extern "C" fn user_trap_handler(context: &mut UserTrapContext) -> ! {
     }
 
     println!(
-        "lab-4 unknown trap: scause={:#x} sepc={:#x} stval={:#x}",
+        "lab-5 unknown trap: scause={:#x} sepc={:#x} stval={:#x}",
         scause,
         arch::read_sepc(),
         arch::read_stval()
