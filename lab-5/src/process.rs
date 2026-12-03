@@ -10,7 +10,6 @@ use crate::user_access;
 use crate::user_image;
 
 /// Fixed virtual address layout shared by Rust and `trap_user.S`.
-pub const USER_ENTRY: usize = 0x1000;
 pub const TRAMPOLINE: usize = 0x7fff_f000;
 pub const TRAP_CONTEXT: usize = TRAMPOLINE - mm::PAGE_SIZE;
 pub const USER_STACK_PAGES: usize = 1;
@@ -52,7 +51,6 @@ pub struct UserProcess {
     pub heap_top: usize,
     pub stack_bottom: usize,
     pub user_stack_pages: usize,
-    pub user_stack_top: usize,
     pub entry: usize,
     pub segment_count: usize,
     pub trap_cx_pa: usize,
@@ -65,7 +63,7 @@ pub struct UserProcess {
 /// self-test and by the next lab's fork preparation.
 struct ClonedAddressSpace {
     page_table: PageTable,
-    frames: [Option<FrameTracker>; MAX_OWNED_FRAMES],
+    _frames: [Option<FrameTracker>; MAX_OWNED_FRAMES],
     mmap_regions: RegionModel,
     copied_pages: usize,
 }
@@ -103,7 +101,7 @@ impl ClonedAddressSpace {
         let mmap_regions = parent.mmap_regions.try_clone()?;
         Ok(Self {
             page_table,
-            frames,
+            _frames: frames,
             mmap_regions,
             copied_pages,
         })
@@ -472,7 +470,6 @@ impl UserProcess {
             heap_top: max_end,
             stack_bottom,
             user_stack_pages: USER_STACK_PAGES,
-            user_stack_top: user_sp,
             entry: header.entry,
             segment_count,
             trap_cx_pa,
