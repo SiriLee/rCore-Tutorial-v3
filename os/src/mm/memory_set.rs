@@ -74,10 +74,17 @@ impl MemorySet {
     /// Add a new MapArea into this MemorySet.
     /// Assuming that there are no conflicts in the virtual address
     /// space.
-    pub fn push(&mut self, mut map_area: MapArea, data: Option<&[u8]>) {
+    pub fn push(&mut self, map_area: MapArea, data: Option<&[u8]>) {
+        self.push_with_offset(map_area, data, 0);
+    }
+    /// Add a new MapArea whose first byte is `offset` bytes into the
+    /// first page.  ELF `PT_LOAD` segments are allowed to start at a
+    /// non-zero page offset, so their file contents must not always be
+    /// copied from the beginning of the page.
+    pub fn push_with_offset(&mut self, mut map_area: MapArea, data: Option<&[u8]>, offset: usize) {
         map_area.map(&mut self.page_table);
         if let Some(data) = data {
-            map_area.copy_data(&self.page_table, data);
+            map_area.copy_data(&self.page_table, data, offset);
         }
         self.areas.push(map_area);
     }
@@ -196,10 +203,15 @@ impl MemorySet {
                     map_perm |= MapPermission::X;
                 }
                 let map_area = MapArea::new(start_va, end_va, MapType::Framed, map_perm);
-                max_end_vpn = map_area.vpn_range.get_end();
-                memory_set.push(
+                max_end_vpn = max_end_vpn.max(map_area.vpn_range.get_end());
+                // Linux only requires p_vaddr and p_offset to be congruent
+                // modulo the page size; the segment may start in the middle
+                // of a page.
+                let page_offset = ph.virtual_addr() as usize % PAGE_SIZE;
+                memory_set.push_with_offset(
                     map_area,
                     Some(&elf.input[ph.offset() as usize..(ph.offset() + ph.file_size()) as usize]),
+                    page_offset,
                 );
             }
         }
@@ -314,26 +326,30 @@ impl MapArea {
             self.unmap_one(page_table, vpn);
         }
     }
-    /// data: start-aligned but maybe with shorter length
+    /// data: start-aligned but maybe with shorter length; `offset` is the
+    /// position of the first byte inside the first page.
     /// assume that all frames were cleared before
-    pub fn copy_data(&mut self, page_table: &PageTable, data: &[u8]) {
+    pub fn copy_data(&mut self, page_table: &PageTable, data: &[u8], offset: usize) {
         assert_eq!(self.map_type, MapType::Framed);
+        assert!(offset < PAGE_SIZE);
         let mut start: usize = 0;
         let mut current_vpn = self.vpn_range.get_start();
+        let mut page_offset = offset;
         let len = data.len();
-        loop {
-            let src = &data[start..len.min(start + PAGE_SIZE)];
+        while start < len {
+            let n = (PAGE_SIZE - page_offset).min(len - start);
+            let src = &data[start..start + n];
             let dst = &mut page_table
                 .translate(current_vpn)
                 .unwrap()
                 .ppn()
-                .get_bytes_array()[..src.len()];
+                .get_bytes_array()[page_offset..page_offset + n];
             dst.copy_from_slice(src);
-            start += PAGE_SIZE;
-            if start >= len {
-                break;
+            start += n;
+            page_offset = 0;
+            if start < len {
+                current_vpn.step();
             }
-            current_vpn.step();
         }
     }
 }

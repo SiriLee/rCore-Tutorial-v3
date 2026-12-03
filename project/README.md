@@ -34,5 +34,6 @@ project/scripts/run-qemu.sh          # 启动 QEMU（退出：Ctrl-A 后按 X）
 
 ## 当前状态
 
-- 可行性验证**已完成**：最小 Linux 程序能被装入并跳转执行，目前停在非法指令；三个拦路问题均已定位（见 `docs/feasibility.md`）。
-- 下一步：按 `openspec/changes/add-linux-syscall-compat/tasks.md` 第 1 组推进。
+- 可行性验证**已完成**：三个拦路问题均已定位（见 `docs/feasibility.md`）。
+- 2026-12-03：装载器已按 ELF 段的页内偏移放置各段；`min_raw` 在 QEMU 中打印预期字符串并正常退出，不再触发非法指令。证据见 `evidence/2026-12-03-minraw-ok.log`；`hello_world`、`cmdline_args`、`filetest_simple` 回归通过（`evidence/2026-12-03-regression-smoke.log`）。
+- 下一步：任务 1.2（Linux 启动栈）与第 2 组（6 参数入口、进程级 ABI 标记、`-ENOSYS` 降级），之后才能让 `min_std` 走到 `main`。
