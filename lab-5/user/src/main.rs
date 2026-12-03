@@ -61,7 +61,7 @@ fn brk_tests() {
 
     let grown = syscall1(SYS_BRK, base as usize + 9 * PAGE_SIZE);
     check(grown == base + (9 * PAGE_SIZE) as isize);
-    let last = grown as usize - PAGE_SIZE;
+    let last = grown as usize - 1;
     unsafe {
         (last as *mut u8).write_volatile(0x5a);
         check((last as *const u8).read_volatile() == 0x5a);

@@ -61,6 +61,55 @@ pub struct UserProcess {
     frames: [Option<FrameTracker>; MAX_OWNED_FRAMES],
 }
 
+/// A fully private copy of a user address space, used by the Lab 5 deep-copy
+/// self-test and by the next lab's fork preparation.
+struct ClonedAddressSpace {
+    page_table: PageTable,
+    frames: [Option<FrameTracker>; MAX_OWNED_FRAMES],
+    mmap_regions: RegionModel,
+    copied_pages: usize,
+}
+
+impl ClonedAddressSpace {
+    fn from_process(parent: &UserProcess) -> Result<Self, &'static str> {
+        let mut page_table = PageTable::new().ok_or("clone: cannot allocate a page table")?;
+        let mut frames: [Option<FrameTracker>; MAX_OWNED_FRAMES] = core::array::from_fn(|_| None);
+        let mut copied_pages = 0usize;
+
+        parent.page_table.for_each_leaf(|vpn, parent_entry| {
+            if vpn.addr().0 == TRAMPOLINE {
+                // The trampoline is read-only and shared by every process.
+                return page_table.map(vpn, parent_entry.ppn(), parent_entry.flags());
+            }
+            if copied_pages == MAX_OWNED_FRAMES {
+                return Err("clone: frame ownership table is full");
+            }
+            let frame = frame_alloc().ok_or("clone: out of physical frames")?;
+            let child_pa = frame.ppn().addr().0;
+            let parent_pa = parent_entry.ppn().addr().0;
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    parent_pa as *const u8,
+                    child_pa as *mut u8,
+                    mm::PAGE_SIZE,
+                );
+            }
+            page_table.map(vpn, frame.ppn(), parent_entry.flags())?;
+            frames[copied_pages] = Some(frame);
+            copied_pages += 1;
+            Ok(())
+        })?;
+
+        let mmap_regions = parent.mmap_regions.try_clone()?;
+        Ok(Self {
+            page_table,
+            frames,
+            mmap_regions,
+            copied_pages,
+        })
+    }
+}
+
 struct ElfHeader {
     entry: usize,
     phoff: usize,
@@ -639,6 +688,89 @@ impl UserProcess {
         Ok(())
     }
 
+    /// Deep-copy the current address space, verify isolation, then destroy the
+    /// copy and confirm that every frame and mmap node was returned.
+    fn test_deep_copy(&self) -> bool {
+        let before_frames = mm::free_frame_count();
+        let before_nodes = crate::mmap::pool_free_count();
+
+        let result = (|| -> Result<(), &'static str> {
+            let child = ClonedAddressSpace::from_process(self)?;
+            let mut checked = 0usize;
+            self.page_table.for_each_leaf(|vpn, parent_entry| {
+                let child_entry = child
+                    .page_table
+                    .translate(vpn)
+                    .ok_or("clone: child mapping is missing")?;
+                if child_entry.flags().bits() != parent_entry.flags().bits() {
+                    return Err("clone: child permissions differ");
+                }
+                if vpn.addr().0 == TRAMPOLINE {
+                    if child_entry.ppn() != parent_entry.ppn() {
+                        return Err("clone: trampoline must be shared");
+                    }
+                    return Ok(());
+                }
+                if child_entry.ppn() == parent_entry.ppn() {
+                    return Err("clone: child still shares a user frame");
+                }
+                let parent_data = unsafe {
+                    core::slice::from_raw_parts(
+                        parent_entry.ppn().addr().0 as *const u8,
+                        mm::PAGE_SIZE,
+                    )
+                };
+                let child_data = unsafe {
+                    core::slice::from_raw_parts(
+                        child_entry.ppn().addr().0 as *const u8,
+                        mm::PAGE_SIZE,
+                    )
+                };
+                if parent_data != child_data {
+                    return Err("clone: child page content differs");
+                }
+                checked += 1;
+                Ok(())
+            })?;
+            if checked != child.copied_pages {
+                return Err("clone: copied page count mismatch");
+            }
+            if !self.mmap_regions.regions_equal(&child.mmap_regions) {
+                return Err("clone: mmap regions differ");
+            }
+
+            // Modify a private page in the child and prove the parent page is
+            // unchanged.
+            let vpn = if self.heap_top > self.heap_base {
+                VirtAddr(self.heap_top - 1).floor()
+            } else {
+                VirtAddr(self.stack_bottom).floor()
+            };
+            let parent_entry = self
+                .page_table
+                .translate(vpn)
+                .ok_or("clone: parent isolation page is missing")?;
+            let child_entry = child
+                .page_table
+                .translate(vpn)
+                .ok_or("clone: child isolation page is missing")?;
+            let parent_byte = unsafe { (parent_entry.ppn().addr().0 as *const u8).read_volatile() };
+            unsafe {
+                (child_entry.ppn().addr().0 as *mut u8).write_volatile(parent_byte ^ 0xff);
+            }
+            if unsafe { (parent_entry.ppn().addr().0 as *const u8).read_volatile() } != parent_byte
+            {
+                return Err("clone: child write leaked into the parent");
+            }
+            Ok(())
+        })();
+
+        // The child is dropped inside the closure, before the counters are read.
+        result.is_ok()
+            && mm::free_frame_count() == before_frames
+            && crate::mmap::pool_free_count() == before_nodes
+    }
+
     fn check_page(
         &self,
         va: usize,
@@ -839,14 +971,81 @@ pub fn munmap_current(begin: usize, len: usize) -> Result<(), &'static str> {
     current().munmap(begin, len)
 }
 
+pub fn test_current_deep_copy() -> bool {
+    current().test_deep_copy()
+}
+
 fn elf_reject_test() -> bool {
     fn rejects(data: &[u8]) -> bool {
         UserProcess::from_elf(data).is_err()
     }
 
     let before = mm::free_frame_count();
-    let ok = rejects(&[]) && rejects(&user_image::USER_ELF[..64]);
-    mm::free_frame_count() == before && ok
+    // The embedded ELF has four program headers, so copy enough bytes for the
+    // entire program-header table before mutating individual fields.
+    let mut image = [0u8; 320];
+    image.copy_from_slice(&user_image::USER_ELF[..320]);
+
+    if !rejects(&[]) || !rejects(&user_image::USER_ELF[..64]) {
+        return false;
+    }
+
+    let mut bad = image;
+    bad[0] = 0; // bad magic
+    if !rejects(&bad) {
+        return false;
+    }
+
+    let mut bad = image;
+    bad[4] = 1; // ELF32
+    if !rejects(&bad) {
+        return false;
+    }
+
+    let mut bad = image;
+    bad[18..20].copy_from_slice(&0u16.to_le_bytes()); // wrong machine
+    if !rejects(&bad) {
+        return false;
+    }
+
+    let mut bad = image;
+    bad[32..40].copy_from_slice(&0x1000u64.to_le_bytes()); // phoff out of range
+    if !rejects(&bad) {
+        return false;
+    }
+
+    let mut bad = image;
+    bad[68..72].copy_from_slice(&7u32.to_le_bytes()); // W|X segment
+    if !rejects(&bad) {
+        return false;
+    }
+
+    let mut bad = image;
+    bad[96..104].copy_from_slice(&0x200u64.to_le_bytes()); // filesz > memsz
+    bad[104..112].copy_from_slice(&0x100u64.to_le_bytes());
+    if !rejects(&bad) {
+        return false;
+    }
+
+    let mut bad = image;
+    bad[72..80].copy_from_slice(&0x1000u64.to_le_bytes()); // file range OOB
+    bad[96..104].copy_from_slice(&0x100u64.to_le_bytes());
+    bad[104..112].copy_from_slice(&0x100u64.to_le_bytes());
+    if !rejects(&bad) {
+        return false;
+    }
+
+    let mut bad = image;
+    bad[24..32].copy_from_slice(&0x2000u64.to_le_bytes()); // entry outside LOAD
+    bad[72..80].copy_from_slice(&0u64.to_le_bytes());
+    bad[80..88].copy_from_slice(&0x1000u64.to_le_bytes());
+    bad[96..104].copy_from_slice(&4u64.to_le_bytes());
+    bad[104..112].copy_from_slice(&0x100u64.to_le_bytes());
+    if !rejects(&bad) {
+        return false;
+    }
+
+    mm::free_frame_count() == before
 }
 
 fn halt() -> ! {

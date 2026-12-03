@@ -227,6 +227,44 @@ impl PageTable {
         *entry = PageTableEntry::empty();
         Ok(())
     }
+
+    /// Visit every valid 4 KiB leaf mapping in virtual-address order.
+    pub fn for_each_leaf(
+        &self,
+        mut visit: impl FnMut(VirtPageNum, PageTableEntry) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        for (root_index, root_entry) in pte_array(self.root_ppn).iter().copied().enumerate() {
+            if !root_entry.is_valid() {
+                continue;
+            }
+            if root_entry.is_leaf() {
+                return Err("page-table walk: unexpected gigapage leaf");
+            }
+            for (middle_index, middle_entry) in
+                pte_array(root_entry.ppn()).iter().copied().enumerate()
+            {
+                if !middle_entry.is_valid() {
+                    continue;
+                }
+                if middle_entry.is_leaf() {
+                    return Err("page-table walk: unexpected megapage leaf");
+                }
+                for (leaf_index, leaf_entry) in
+                    pte_array(middle_entry.ppn()).iter().copied().enumerate()
+                {
+                    if !leaf_entry.is_valid() {
+                        continue;
+                    }
+                    if !leaf_entry.is_leaf() {
+                        return Err("page-table walk: unexpected non-leaf entry");
+                    }
+                    let vpn = VirtPageNum((root_index << 18) | (middle_index << 9) | leaf_index);
+                    visit(vpn, leaf_entry)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Drop for PageTable {

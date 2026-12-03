@@ -15,6 +15,5 @@ pub fn grow_stack(fault_addr: usize) -> Result<(), &'static str> {
 }
 
 pub fn copy_address_space_test() -> bool {
-    // TODO(task 6): 深复制、隔离检查、销毁和帧计数检查。
-    false
+    crate::process::test_current_deep_copy()
 }
