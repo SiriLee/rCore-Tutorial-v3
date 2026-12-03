@@ -13,6 +13,9 @@ pub const USER_ENTRY: usize = 0x1000;
 pub const TRAMPOLINE: usize = 0x7fff_f000;
 pub const TRAP_CONTEXT: usize = TRAMPOLINE - mm::PAGE_SIZE;
 pub const USER_STACK_PAGES: usize = 1;
+/// The user stack lives above the mmap window, so growing it downwards can
+/// never collide with the `[MMAP_BEGIN, MMAP_END)` anonymous mappings.
+pub const USER_STACK_TOP: usize = 0x3000_0000;
 pub const MAX_OWNED_FRAMES: usize = 384;
 pub const KERNEL_STACK_SIZE: usize = 8 * mm::PAGE_SIZE;
 
@@ -46,6 +49,7 @@ pub struct UserProcess {
     pub pid: usize,
     pub heap_base: usize,
     pub heap_top: usize,
+    pub stack_bottom: usize,
     pub user_stack_pages: usize,
     pub user_stack_top: usize,
     pub entry: usize,
@@ -359,23 +363,19 @@ impl UserProcess {
             return Err("elf: entry is not inside an executable load segment");
         }
 
-        // Leave one unmapped guard page below the user stack.
-        let guard_start = max_end
-            .checked_add(mm::PAGE_SIZE - 1)
-            .ok_or("process: stack address overflow")?
-            & !(mm::PAGE_SIZE - 1);
-        let stack_bottom = guard_start
-            .checked_add(mm::PAGE_SIZE)
-            .ok_or("process: stack address overflow")?;
         let stack_size = USER_STACK_PAGES
             .checked_mul(mm::PAGE_SIZE)
             .ok_or("process: stack size overflow")?;
-        let user_sp = stack_bottom
-            .checked_add(stack_size)
+        let stack_bottom = USER_STACK_TOP
+            .checked_sub(stack_size)
             .ok_or("process: stack address overflow")?;
-        if user_sp > TRAP_CONTEXT {
-            return Err("process: user stack overlaps the trap-context page");
+        if stack_bottom < crate::user_vm::MMAP_END {
+            return Err("process: user stack is below the mmap boundary");
         }
+        if max_end > stack_bottom {
+            return Err("process: ELF data overlaps the user stack");
+        }
+        let user_sp = USER_STACK_TOP;
 
         for page in 0..USER_STACK_PAGES {
             let vpn = VirtPageNum(stack_bottom / mm::PAGE_SIZE + page);
@@ -419,6 +419,7 @@ impl UserProcess {
             pid: 0,
             heap_base: max_end,
             heap_top: max_end,
+            stack_bottom,
             user_stack_pages: USER_STACK_PAGES,
             user_stack_top: user_sp,
             entry: header.entry,
@@ -437,6 +438,126 @@ impl UserProcess {
         user_kernel_stack_top()
     }
 
+    fn owner_of(&self, va: usize) -> Option<PhysPageNum> {
+        let entry = self.page_table.translate(VirtAddr(va).floor())?;
+        self.frames.iter().find_map(|frame| {
+            frame
+                .as_ref()
+                .filter(|frame| frame.ppn() == entry.ppn())
+                .map(FrameTracker::ppn)
+        })
+    }
+
+    fn map_owned(&mut self, va: usize) -> Result<(), &'static str> {
+        let slot = self
+            .frames
+            .iter()
+            .position(Option::is_none)
+            .ok_or("process: frame ownership table is full")?;
+        let frame = frame_alloc().ok_or("process: cannot allocate a user frame")?;
+        let ppn = frame.ppn();
+        self.page_table.map(
+            VirtAddr(va).floor(),
+            ppn,
+            PteFlags::U | PteFlags::R | PteFlags::W,
+        )?;
+        self.frames[slot] = Some(frame);
+        Ok(())
+    }
+
+    fn unmap_owned(&mut self, va: usize) -> Result<(), &'static str> {
+        let entry = self
+            .page_table
+            .translate(VirtAddr(va).floor())
+            .ok_or("process: page is not mapped")?;
+        let slot = self
+            .frames
+            .iter()
+            .position(|frame| {
+                frame
+                    .as_ref()
+                    .is_some_and(|frame| frame.ppn() == entry.ppn())
+            })
+            .ok_or("process: user page has no owner")?;
+        self.page_table.unmap(VirtAddr(va).floor())?;
+        self.frames[slot].take();
+        Ok(())
+    }
+
+    fn set_brk(&mut self, new_top: usize) -> Result<usize, &'static str> {
+        if new_top == 0 {
+            return Ok(self.heap_top);
+        }
+        if new_top < self.heap_base || new_top > crate::user_vm::MMAP_BEGIN {
+            return Err("process: heap boundary violation");
+        }
+
+        let old_end = VirtAddr(self.heap_top).ceil().0 * mm::PAGE_SIZE;
+        let new_end = VirtAddr(new_top).ceil().0 * mm::PAGE_SIZE;
+        if new_end > old_end {
+            let mut page = old_end;
+            while page < new_end {
+                if let Err(error) = self.map_owned(page) {
+                    for rollback in (old_end..page).step_by(mm::PAGE_SIZE) {
+                        let _ = self.unmap_owned(rollback);
+                    }
+                    return Err(error);
+                }
+                page += mm::PAGE_SIZE;
+            }
+        } else if new_end < old_end {
+            // Preflight ownership before unmapping anything, so a failure leaves
+            // the heap and the page table unchanged.
+            for page in (new_end..old_end).step_by(mm::PAGE_SIZE) {
+                if self.owner_of(page).is_none() {
+                    return Err("process: heap page is not owned");
+                }
+            }
+            for page in (new_end..old_end).step_by(mm::PAGE_SIZE) {
+                self.unmap_owned(page)?;
+            }
+        }
+
+        self.heap_top = new_top;
+        Ok(new_top)
+    }
+
+    fn grow_stack(&mut self, fault_addr: usize) -> Result<(), &'static str> {
+        if fault_addr >= self.stack_bottom {
+            return Err("process: stack fault is not below the stack bottom");
+        }
+        if fault_addr < crate::user_vm::MMAP_END {
+            return Err("process: stack fault is below the mmap boundary");
+        }
+
+        let new_bottom = fault_addr & !(mm::PAGE_SIZE - 1);
+        if (USER_STACK_TOP - new_bottom) / mm::PAGE_SIZE > crate::user_vm::MAX_STACK_PAGES {
+            return Err("process: stack limit exceeded");
+        }
+
+        // Never overwrite an existing mapping: a fault may span several pages.
+        for page in (new_bottom..self.stack_bottom).step_by(mm::PAGE_SIZE) {
+            if self.page_table.translate(VirtAddr(page).floor()).is_some() {
+                return Err("process: stack growth overlaps a mapped page");
+            }
+        }
+
+        let mut page = new_bottom;
+        while page < self.stack_bottom {
+            if let Err(error) = self.map_owned(page) {
+                for rollback in (new_bottom..page).step_by(mm::PAGE_SIZE) {
+                    let _ = self.unmap_owned(rollback);
+                }
+                return Err(error);
+            }
+            page += mm::PAGE_SIZE;
+        }
+
+        self.stack_bottom = new_bottom;
+        self.user_stack_pages = (USER_STACK_TOP - new_bottom) / mm::PAGE_SIZE;
+        Ok(())
+    }
+
     fn check_page(
         &self,
         va: usize,
@@ -447,7 +568,7 @@ impl UserProcess {
         what: &'static str,
     ) -> bool {
         let Some(entry) = self.page_table.translate(VirtAddr(va).floor()) else {
-            println!("lab-4 layout: {} page {:#x} is not mapped", what, va);
+            println!("lab-5 layout: {} page {:#x} is not mapped", what, va);
             return false;
         };
         let flags = entry.flags();
@@ -457,7 +578,7 @@ impl UserProcess {
             || flags.contains(PteFlags::U) != user
         {
             println!(
-                "lab-4 layout: {} page {:#x} has flags {:#x}",
+                "lab-5 layout: {} page {:#x} has flags {:#x}",
                 what,
                 va,
                 flags.bits()
@@ -469,13 +590,12 @@ impl UserProcess {
 
     fn check_guard_page(&self) -> bool {
         if self.user_stack_pages == 0 {
-            println!("lab-4 layout: user stack has no pages");
+            println!("lab-5 layout: user stack has no pages");
             return false;
         }
-        let stack_size = self.user_stack_pages * mm::PAGE_SIZE;
-        let guard = self.user_stack_top - stack_size - mm::PAGE_SIZE;
+        let guard = self.stack_bottom - mm::PAGE_SIZE;
         if self.page_table.translate(VirtAddr(guard).floor()).is_some() {
-            println!("lab-4 layout: guard page {:#x} is mapped", guard);
+            println!("lab-5 layout: guard page {:#x} is mapped", guard);
             return false;
         }
         true
@@ -487,7 +607,7 @@ impl UserProcess {
 
     fn check_trap_context(&self) -> bool {
         let Some(entry) = self.page_table.translate(VirtAddr(TRAP_CONTEXT).floor()) else {
-            println!("lab-4 layout: trap-context page is not mapped");
+            println!("lab-5 layout: trap-context page is not mapped");
             return false;
         };
         let flags = entry.flags();
@@ -498,7 +618,7 @@ impl UserProcess {
             || flags.contains(PteFlags::U)
         {
             println!(
-                "lab-4 layout: trap-context page {:#x} has ppn={:#x} flags={:#x}",
+                "lab-5 layout: trap-context page {:#x} has ppn={:#x} flags={:#x}",
                 TRAP_CONTEXT,
                 entry.ppn().0,
                 flags.bits()
@@ -511,7 +631,7 @@ impl UserProcess {
     fn check_trampoline(&self) -> bool {
         let physical = trampoline_pa();
         let Some(entry) = self.page_table.translate(VirtAddr(TRAMPOLINE).floor()) else {
-            println!("lab-4 layout: trampoline page is not mapped");
+            println!("lab-5 layout: trampoline page is not mapped");
             return false;
         };
         let flags = entry.flags();
@@ -522,7 +642,7 @@ impl UserProcess {
             || flags.contains(PteFlags::U)
         {
             println!(
-                "lab-4 layout: trampoline page {:#x} has ppn={:#x} flags={:#x}",
+                "lab-5 layout: trampoline page {:#x} has ppn={:#x} flags={:#x}",
                 TRAMPOLINE,
                 entry.ppn().0,
                 flags.bits()
@@ -537,7 +657,7 @@ impl UserProcess {
         for base in core::iter::once(UART_BASE).chain(PLIC_BASES.into_iter()) {
             if self.page_table.translate(VirtAddr(base).floor()).is_some() {
                 println!(
-                    "lab-4 layout: device page {:#x} leaked into the user page table",
+                    "lab-5 layout: device page {:#x} leaked into the user page table",
                     base
                 );
                 ok = false;
@@ -548,23 +668,23 @@ impl UserProcess {
 
     /// Verify every required leaf PTE and the absence of guard/device mappings.
     pub fn layout_check(&self) -> bool {
-        if self.heap_top == 0 || self.heap_top > self.user_stack_top {
+        if self.heap_top < self.heap_base || self.heap_top > crate::user_vm::MMAP_BEGIN {
             println!(
-                "lab-4 layout: invalid heap top {:#x} (stack top {:#x})",
-                self.heap_top, self.user_stack_top
+                "lab-5 layout: invalid heap top {:#x} (base {:#x})",
+                self.heap_top, self.heap_base
             );
             return false;
         }
         if self.owned_frames() < 2 + self.user_stack_pages {
             println!(
-                "lab-4 layout: only {} owned frames for {} stack pages",
+                "lab-5 layout: only {} owned frames for {} stack pages",
                 self.owned_frames(),
                 self.user_stack_pages
             );
             return false;
         }
 
-        let stack_page = self.user_stack_top - mm::PAGE_SIZE;
+        let stack_page = self.stack_bottom;
         self.check_page(self.entry, true, false, true, true, "code")
             && self.check_page(stack_page, true, true, false, true, "user stack")
             && self.check_guard_page()
@@ -577,7 +697,7 @@ impl UserProcess {
 pub fn current() -> &'static mut UserProcess {
     unsafe {
         let slot = &mut *core::ptr::addr_of_mut!(CURRENT);
-        slot.as_mut().expect("lab-4: no current process")
+        slot.as_mut().expect("lab-5: no current process")
     }
 }
 
@@ -620,6 +740,14 @@ pub fn heap_contains(address: usize, len: usize) -> bool {
     address
         .checked_add(len)
         .is_some_and(|end| address >= process.heap_base && end <= process.heap_top)
+}
+
+pub fn brk_current(new_top: usize) -> Result<usize, &'static str> {
+    current().set_brk(new_top)
+}
+
+pub fn grow_current_stack(fault_addr: usize) -> Result<(), &'static str> {
+    current().grow_stack(fault_addr)
 }
 
 fn elf_reject_test() -> bool {
