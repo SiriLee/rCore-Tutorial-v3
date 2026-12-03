@@ -12,7 +12,22 @@ pub const USER_ENTRY: usize = 0x1000;
 pub const TRAMPOLINE: usize = 0x7fff_f000;
 pub const TRAP_CONTEXT: usize = TRAMPOLINE - mm::PAGE_SIZE;
 pub const USER_STACK_PAGES: usize = 1;
-pub const MAX_OWNED_FRAMES: usize = 16;
+pub const MAX_OWNED_FRAMES: usize = 384;
+pub const KERNEL_STACK_SIZE: usize = 8 * mm::PAGE_SIZE;
+
+/// The single first process still uses one static kernel stack. It must stay
+/// page aligned so the trap trampoline can switch to a well-formed S-mode sp.
+#[repr(align(4096))]
+struct KernelStack([u8; KERNEL_STACK_SIZE]);
+
+static mut USER_KERNEL_STACK: KernelStack = KernelStack([0; KERNEL_STACK_SIZE]);
+
+fn user_kernel_stack_top() -> usize {
+    let base = unsafe { core::ptr::addr_of_mut!(USER_KERNEL_STACK.0) as usize };
+    let top = base + KERNEL_STACK_SIZE;
+    assert_eq!(top & 0xf, 0);
+    top
+}
 
 const MAX_LOAD_SEGMENTS: usize = 8;
 const ELF_PROGRAM_HEADER_SIZE: usize = 56;
@@ -35,7 +50,6 @@ pub struct UserProcess {
     pub segment_count: usize,
     pub trap_cx_pa: usize,
     page_table: PageTable,
-    kernel_stack: FrameTracker,
     frames: [Option<FrameTracker>; MAX_OWNED_FRAMES],
 }
 
@@ -386,8 +400,7 @@ impl UserProcess {
             PteFlags::R | PteFlags::W,
         )?;
 
-        let kernel_stack = frame_alloc().ok_or("process: cannot allocate the kernel stack")?;
-        let kernel_sp = kernel_stack.ppn().addr().0 + mm::PAGE_SIZE;
+        let kernel_sp = user_kernel_stack_top();
 
         let context = UserTrapContext::app_init_context(
             header.entry,
@@ -409,7 +422,6 @@ impl UserProcess {
             segment_count,
             trap_cx_pa,
             page_table,
-            kernel_stack,
             frames,
         })
     }
@@ -419,7 +431,7 @@ impl UserProcess {
     }
 
     pub fn kernel_sp(&self) -> usize {
-        self.kernel_stack.ppn().addr().0 + mm::PAGE_SIZE
+        user_kernel_stack_top()
     }
 
     fn check_page(
@@ -578,12 +590,15 @@ fn elf_reject_test() -> bool {
     }
 
     let before = mm::free_frame_count();
+    // Only the ELF header and the first program header are needed to reach
+    // every reject path; copying the whole embedded image would consume the
+    // boot stack before the process kernel stack is even installed.
+    let mut image = [0u8; 256];
+    image.copy_from_slice(&user_image::USER_ELF[..256]);
+
     if !rejects(&[]) || !rejects(&user_image::USER_ELF[..64]) {
         return false;
     }
-
-    let mut image = [0u8; user_image::USER_ELF_LEN];
-    image.copy_from_slice(user_image::USER_ELF);
 
     let mut bad = image;
     bad[0] = 0; // bad magic
@@ -617,19 +632,25 @@ fn elf_reject_test() -> bool {
 
     let mut bad = image;
     bad[96..104].copy_from_slice(&0x200u64.to_le_bytes()); // filesz > memsz
+    bad[104..112].copy_from_slice(&0x100u64.to_le_bytes());
+    if !rejects(&bad) {
+        return false;
+    }
+
+    let mut bad = image;
+    bad[72..80].copy_from_slice(&0x1000u64.to_le_bytes()); // file range OOB
+    bad[96..104].copy_from_slice(&0x100u64.to_le_bytes());
+    bad[104..112].copy_from_slice(&0x100u64.to_le_bytes());
     if !rejects(&bad) {
         return false;
     }
 
     let mut bad = image;
     bad[24..32].copy_from_slice(&0x2000u64.to_le_bytes()); // entry outside LOAD
-    if !rejects(&bad) {
-        return false;
-    }
-
-    let mut bad = image;
-    bad[72..80].copy_from_slice(&0x80u64.to_le_bytes()); // file range out of bounds
-    bad[96..104].copy_from_slice(&0x100u64.to_le_bytes());
+    bad[72..80].copy_from_slice(&0u64.to_le_bytes());
+    bad[80..88].copy_from_slice(&0x1000u64.to_le_bytes());
+    bad[96..104].copy_from_slice(&4u64.to_le_bytes());
+    bad[104..112].copy_from_slice(&0x100u64.to_le_bytes());
     if !rejects(&bad) {
         return false;
     }

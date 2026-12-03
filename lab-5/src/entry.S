@@ -3,7 +3,7 @@
 _entry:
     csrr a0, mhartid
     la sp, boot_stack
-    li t0, 16384
+    li t0, 32768
     addi t1, a0, 1
     mul t0, t0, t1
     add sp, sp, t0
@@ -14,7 +14,7 @@ _entry:
     j 1b
 
     .section .bss.stack
-    .align 14
+    .align 15
     .globl boot_stack
 boot_stack:
-    .space 16384 * 2
+    .space 32768 * 2
