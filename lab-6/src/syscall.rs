@@ -8,6 +8,9 @@
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::mm::PteFlags;
+use crate::process_table;
+use crate::sleep_lock::SleepLock;
+use crate::test_state;
 use crate::trap_user::UserTrapContext;
 use crate::{mmap, process, user_vm};
 
@@ -17,6 +20,13 @@ pub const SYS_COPYINSTR: usize = 3;
 pub const SYS_BRK: usize = 4;
 pub const SYS_MMAP: usize = 5;
 pub const SYS_MUNMAP: usize = 6;
+pub const SYS_PRINT_STR: usize = 7;
+pub const SYS_PRINT_INT: usize = 8;
+pub const SYS_GETPID: usize = 9;
+pub const SYS_FORK: usize = 10;
+pub const SYS_WAIT: usize = 11;
+pub const SYS_EXIT: usize = 12;
+pub const SYS_SLEEP: usize = 13;
 
 const COPY_CHUNK: usize = 20;
 const COPY_ELEMENTS: usize = 5;
@@ -40,6 +50,10 @@ static MMAP_COUNT: AtomicUsize = AtomicUsize::new(0);
 static MMAP_OK: AtomicBool = AtomicBool::new(false);
 static CLONE_OK: AtomicBool = AtomicBool::new(false);
 static FINAL_REPORTED: AtomicBool = AtomicBool::new(false);
+
+/// Printing is serialized with a sleep lock so that contention on a second
+/// hart actually exercises the sleep/wakeup path.
+static PRINT_LOCK: SleepLock = SleepLock::new();
 
 fn result(value: Result<usize, &'static str>) -> isize {
     value.map(|value| value as isize).unwrap_or(-1)
@@ -216,6 +230,39 @@ fn munmap_call(arg0: usize, arg1: usize) -> isize {
     }
 }
 
+fn print_str_call(address: usize) -> isize {
+    // Copy the user string before taking the sleeping lock: the lock must not
+    // be held while touching a possibly invalid user pointer.
+    let mut buffer = [0u8; 256];
+    let length = match process::copy_string_from_user(address, &mut buffer) {
+        Ok(length) => length,
+        Err(_) => return -1,
+    };
+    let Ok(text) = core::str::from_utf8(&buffer[..length]) else {
+        return -1;
+    };
+
+    PRINT_LOCK.acquire();
+    crate::console::print(format_args!("{}", text));
+    PRINT_LOCK.release();
+
+    if text == "lab-6 user: done\n" {
+        if test_state::all_passed() {
+            test_state::report_syscall_if_ready();
+        } else {
+            test_state::report_missing();
+        }
+    }
+    0
+}
+
+fn print_int_call(value: usize) -> isize {
+    PRINT_LOCK.acquire();
+    crate::console::print(format_args!("{}", value as isize as i32));
+    PRINT_LOCK.release();
+    0
+}
+
 pub fn dispatch(context: &mut UserTrapContext) -> isize {
     let arg0 = context.x[10];
     let arg1 = context.x[11];
@@ -226,6 +273,19 @@ pub fn dispatch(context: &mut UserTrapContext) -> isize {
         SYS_BRK => brk(arg0),
         SYS_MMAP => mmap_call(arg0, arg1),
         SYS_MUNMAP => munmap_call(arg0, arg1),
+        SYS_PRINT_STR => print_str_call(arg0),
+        SYS_PRINT_INT => print_int_call(arg0),
+        SYS_GETPID => process_table::current_pid() as isize,
+        SYS_FORK => match process_table::fork_current(context) {
+            Ok(pid) => pid as isize,
+            Err(_) => -1,
+        },
+        SYS_WAIT => process_table::wait_current(arg0),
+        SYS_EXIT => process_table::exit_current(arg0 as i32),
+        SYS_SLEEP => {
+            process_table::sleep_ticks(arg0);
+            0
+        }
         number => {
             // The user test uses syscall 0 with the source line in a0 as a
             // non-panicking failure diagnostic.
