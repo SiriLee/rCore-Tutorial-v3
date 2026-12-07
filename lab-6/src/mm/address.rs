@@ -22,6 +22,7 @@ impl PhysAddr {
         PhysPageNum((self.0 + PAGE_SIZE - 1) >> PAGE_SIZE_BITS)
     }
 
+    #[allow(dead_code)]
     pub fn page_offset(self) -> usize {
         self.0 & (PAGE_SIZE - 1)
     }

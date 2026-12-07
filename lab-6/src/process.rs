@@ -1,13 +1,15 @@
-//! First user process: safe ELF loading and private user address space.
+//! User address space, ELF loading, fork cloning and per-process memory
+//! operations. Processes live in the fixed table; this module never keeps a
+//! movable reference to a process in a static.
 
 use crate::mm::{
     self, frame_alloc, FrameTracker, PageTable, PhysPageNum, PteFlags, VirtAddr, VirtPageNum,
 };
 use crate::mmap::RegionModel;
-use crate::task_context::{self, TaskContext};
+use crate::process_table;
+use crate::scheduler;
 use crate::trap_user::{self, UserTrapContext};
 use crate::user_access;
-use crate::user_image;
 
 /// Fixed virtual address layout shared by Rust and `trap_user.S`.
 pub const TRAMPOLINE: usize = 0x7fff_f000;
@@ -17,21 +19,6 @@ pub const USER_STACK_PAGES: usize = 1;
 /// never collide with the `[MMAP_BEGIN, MMAP_END)` anonymous mappings.
 pub const USER_STACK_TOP: usize = 0x3000_0000;
 pub const MAX_OWNED_FRAMES: usize = 384;
-pub const KERNEL_STACK_SIZE: usize = 8 * mm::PAGE_SIZE;
-
-/// The single first process still uses one static kernel stack. It must stay
-/// page aligned so the trap trampoline can switch to a well-formed S-mode sp.
-#[repr(align(4096))]
-struct KernelStack([u8; KERNEL_STACK_SIZE]);
-
-static mut USER_KERNEL_STACK: KernelStack = KernelStack([0; KERNEL_STACK_SIZE]);
-
-fn user_kernel_stack_top() -> usize {
-    let base = unsafe { core::ptr::addr_of_mut!(USER_KERNEL_STACK.0) as usize };
-    let top = base + KERNEL_STACK_SIZE;
-    assert_eq!(top & 0xf, 0);
-    top
-}
 
 const MAX_LOAD_SEGMENTS: usize = 8;
 const ELF_PROGRAM_HEADER_SIZE: usize = 56;
@@ -43,27 +30,24 @@ const PF_R: u32 = 4;
 const UART_BASE: usize = 0x1000_0000;
 const PLIC_BASES: [usize; 3] = [0x0c00_0000, 0x0c00_2000, 0x0c20_1000];
 
-static mut CURRENT: Option<UserProcess> = None;
-
 pub struct UserProcess {
-    pub pid: usize,
     pub heap_base: usize,
     pub heap_top: usize,
     pub stack_bottom: usize,
     pub user_stack_pages: usize,
     pub entry: usize,
     pub segment_count: usize,
-    pub trap_cx_pa: usize,
+    trap_cx_pa: usize,
     page_table: PageTable,
     mmap_regions: RegionModel,
     frames: [Option<FrameTracker>; MAX_OWNED_FRAMES],
 }
 
-/// A fully private copy of a user address space, used by the Lab 5 deep-copy
-/// self-test and by the next lab's fork preparation.
+/// A fully private copy of a user address space. Dropping it returns the page
+/// table frames, copied data frames and mmap nodes.
 struct ClonedAddressSpace {
     page_table: PageTable,
-    _frames: [Option<FrameTracker>; MAX_OWNED_FRAMES],
+    frames: [Option<FrameTracker>; MAX_OWNED_FRAMES],
     mmap_regions: RegionModel,
     copied_pages: usize,
 }
@@ -101,10 +85,48 @@ impl ClonedAddressSpace {
         let mmap_regions = parent.mmap_regions.try_clone()?;
         Ok(Self {
             page_table,
-            _frames: frames,
+            frames,
             mmap_regions,
             copied_pages,
         })
+    }
+
+    /// Every private page has a different PPN with identical content and
+    /// permissions; the trampoline is the only shared page.
+    fn verify_against(&self, parent: &UserProcess) -> bool {
+        let mut checked = 0usize;
+        let result = parent.page_table.for_each_leaf(|vpn, parent_entry| {
+            let child_entry = match self.page_table.translate(vpn) {
+                Some(entry) => entry,
+                None => return Err("clone: child mapping is missing"),
+            };
+            if child_entry.flags().bits() != parent_entry.flags().bits() {
+                return Err("clone: child permissions differ");
+            }
+            if vpn.addr().0 == TRAMPOLINE {
+                if child_entry.ppn() != parent_entry.ppn() {
+                    return Err("clone: trampoline must be shared");
+                }
+                return Ok(());
+            }
+            if child_entry.ppn() == parent_entry.ppn() {
+                return Err("clone: child still shares a user frame");
+            }
+            let parent_data = unsafe {
+                core::slice::from_raw_parts(parent_entry.ppn().addr().0 as *const u8, mm::PAGE_SIZE)
+            };
+            let child_data = unsafe {
+                core::slice::from_raw_parts(child_entry.ppn().addr().0 as *const u8, mm::PAGE_SIZE)
+            };
+            if parent_data != child_data {
+                return Err("clone: child page content differs");
+            }
+            checked += 1;
+            Ok(())
+        });
+        result.is_ok()
+            && checked == self.copied_pages
+            && self.mmap_regions.regions_equal(&parent.mmap_regions)
     }
 }
 
@@ -359,11 +381,11 @@ fn map_segment(
 }
 
 impl UserProcess {
-    pub fn from_elf(data: &[u8]) -> Result<Self, &'static str> {
+    pub fn from_elf(data: &[u8], slot: usize) -> Result<Self, &'static str> {
         let header = parse_header(data)?;
 
         // Fixed allocation order from the handout: page table, trampoline,
-        // ELF segments, stack, trap context, kernel stack.
+        // ELF segments, stack, trap context.
         let mut page_table =
             PageTable::new().ok_or("process: cannot allocate the user page table")?;
         map_trampoline(&mut page_table)?;
@@ -438,34 +460,30 @@ impl UserProcess {
         let trap_cx_pa = trap_frame.ppn().addr().0;
         let trap_cx_ppn = trap_frame.ppn();
         keep_frame(&mut frames, trap_frame)?;
-        // The trampoline switches to the kernel page table and then passes
-        // TRAP_CONTEXT to Rust; make the same virtual address valid there.
-        mm::kernel_map(
-            VirtPageNum(TRAP_CONTEXT / mm::PAGE_SIZE),
-            trap_cx_ppn,
-            PteFlags::R | PteFlags::W,
-        )?;
+        // The user page table maps TRAP_CONTEXT for the trampoline. The kernel
+        // accesses this frame through its identity mapping, so no kernel page
+        // table alias is needed (each process has its own trap frame).
         page_table.map(
             VirtPageNum(TRAP_CONTEXT / mm::PAGE_SIZE),
             trap_cx_ppn,
             PteFlags::R | PteFlags::W,
         )?;
 
-        let kernel_sp = user_kernel_stack_top();
+        let kernel_sp = process_table::kernel_stack_top(slot);
 
-        let context = UserTrapContext::app_init_context(
+        let mut context = UserTrapContext::app_init_context(
             header.entry,
             user_sp,
             mm::kernel_token(),
             kernel_sp,
             trap_user::user_trap_handler as *const () as usize,
         );
+        context.kernel_tp = 0;
         unsafe {
             (trap_cx_pa as *mut UserTrapContext).write(context);
         }
 
         Ok(Self {
-            pid: 0,
             heap_base: max_end,
             heap_top: max_end,
             stack_bottom,
@@ -483,8 +501,48 @@ impl UserProcess {
         self.page_table.token()
     }
 
-    pub fn kernel_sp(&self) -> usize {
-        user_kernel_stack_top()
+    pub fn trap_cx_pa(&self) -> usize {
+        self.trap_cx_pa
+    }
+
+    /// Deep-copy this address space for `child_slot` and rewrite the inherited
+    /// trap context so the child resumes with `a0 = 0`.
+    pub fn clone_for_fork(
+        &self,
+        child_slot: usize,
+        parent_context: &UserTrapContext,
+    ) -> Result<(Self, bool), &'static str> {
+        let cloned = ClonedAddressSpace::from_process(self)?;
+        let verified = cloned.verify_against(self);
+        let trap_entry = cloned
+            .page_table
+            .translate(VirtAddr(TRAP_CONTEXT).floor())
+            .ok_or("fork: child trap context is not mapped")?;
+        let child_trap_cx_pa = trap_entry.ppn().addr().0;
+
+        let mut child_context = *parent_context;
+        child_context.x[10] = 0;
+        child_context.kernel_sp = process_table::kernel_stack_top(child_slot);
+        child_context.kernel_satp = mm::kernel_token();
+        child_context.trap_handler = trap_user::user_trap_handler as *const () as usize;
+        child_context.kernel_tp = 0;
+        unsafe {
+            (child_trap_cx_pa as *mut UserTrapContext).write(child_context);
+        }
+
+        let child = Self {
+            heap_base: self.heap_base,
+            heap_top: self.heap_top,
+            stack_bottom: self.stack_bottom,
+            user_stack_pages: self.user_stack_pages,
+            entry: self.entry,
+            segment_count: self.segment_count,
+            trap_cx_pa: child_trap_cx_pa,
+            page_table: cloned.page_table,
+            mmap_regions: cloned.mmap_regions,
+            frames: cloned.frames,
+        };
+        Ok((child, verified))
     }
 
     fn owner_of(&self, va: usize) -> Option<PhysPageNum> {
@@ -685,59 +743,17 @@ impl UserProcess {
         Ok(())
     }
 
-    /// Deep-copy the current address space, verify isolation, then destroy the
-    /// copy and confirm that every frame and mmap node was returned.
+    /// Deep-copy self, verify isolation and destroy the copy, proving that all
+    /// frames and mmap nodes return to their pools.
     fn test_deep_copy(&self) -> bool {
         let before_frames = mm::free_frame_count();
         let before_nodes = crate::mmap::pool_free_count();
 
         let result = (|| -> Result<(), &'static str> {
             let child = ClonedAddressSpace::from_process(self)?;
-            let mut checked = 0usize;
-            self.page_table.for_each_leaf(|vpn, parent_entry| {
-                let child_entry = child
-                    .page_table
-                    .translate(vpn)
-                    .ok_or("clone: child mapping is missing")?;
-                if child_entry.flags().bits() != parent_entry.flags().bits() {
-                    return Err("clone: child permissions differ");
-                }
-                if vpn.addr().0 == TRAMPOLINE {
-                    if child_entry.ppn() != parent_entry.ppn() {
-                        return Err("clone: trampoline must be shared");
-                    }
-                    return Ok(());
-                }
-                if child_entry.ppn() == parent_entry.ppn() {
-                    return Err("clone: child still shares a user frame");
-                }
-                let parent_data = unsafe {
-                    core::slice::from_raw_parts(
-                        parent_entry.ppn().addr().0 as *const u8,
-                        mm::PAGE_SIZE,
-                    )
-                };
-                let child_data = unsafe {
-                    core::slice::from_raw_parts(
-                        child_entry.ppn().addr().0 as *const u8,
-                        mm::PAGE_SIZE,
-                    )
-                };
-                if parent_data != child_data {
-                    return Err("clone: child page content differs");
-                }
-                checked += 1;
-                Ok(())
-            })?;
-            if checked != child.copied_pages {
-                return Err("clone: copied page count mismatch");
+            if !child.verify_against(self) {
+                return Err("clone: isolation verification failed");
             }
-            if !self.mmap_regions.regions_equal(&child.mmap_regions) {
-                return Err("clone: mmap regions differ");
-            }
-
-            // Modify a private page in the child and prove the parent page is
-            // unchanged.
             let vpn = if self.heap_top > self.heap_base {
                 VirtAddr(self.heap_top - 1).floor()
             } else {
@@ -762,7 +778,6 @@ impl UserProcess {
             Ok(())
         })();
 
-        // The child is dropped inside the closure, before the counters are read.
         result.is_ok()
             && mm::free_frame_count() == before_frames
             && crate::mmap::pool_free_count() == before_nodes
@@ -905,16 +920,8 @@ impl UserProcess {
 }
 
 pub fn current() -> &'static mut UserProcess {
-    unsafe {
-        let slot = &mut *core::ptr::addr_of_mut!(CURRENT);
-        slot.as_mut().expect("lab-5: no current process")
-    }
-}
-
-pub fn install(process: UserProcess) {
-    unsafe {
-        *core::ptr::addr_of_mut!(CURRENT) = Some(process);
-    }
+    let slot = scheduler::current_slot().expect("lab-6: no current process");
+    process_table::process_mut(slot)
 }
 
 pub fn copy_to_user(address: usize, source: &[u8]) -> Result<(), &'static str> {
@@ -972,18 +979,18 @@ pub fn test_current_deep_copy() -> bool {
     current().test_deep_copy()
 }
 
-fn elf_reject_test() -> bool {
+pub fn elf_reject_test() -> bool {
     fn rejects(data: &[u8]) -> bool {
-        UserProcess::from_elf(data).is_err()
+        UserProcess::from_elf(data, 0).is_err()
     }
 
     let before = mm::free_frame_count();
     // The embedded ELF has four program headers, so copy enough bytes for the
     // entire program-header table before mutating individual fields.
     let mut image = [0u8; 320];
-    image.copy_from_slice(&user_image::USER_ELF[..320]);
+    image.copy_from_slice(&crate::user_image::USER_ELF[..320]);
 
-    if !rejects(&[]) || !rejects(&user_image::USER_ELF[..64]) {
+    if !rejects(&[]) || !rejects(&crate::user_image::USER_ELF[..64]) {
         return false;
     }
 
@@ -1043,61 +1050,4 @@ fn elf_reject_test() -> bool {
     }
 
     mm::free_frame_count() == before
-}
-
-fn halt() -> ! {
-    loop {
-        crate::arch::wait_for_interrupt();
-    }
-}
-
-/// Load `USER_ELF`, verify its address space and enter U-mode.
-///
-/// Only hart 0 runs this path; hart 1 remains in the kernel trap loop.
-pub fn start() -> ! {
-    if !elf_reject_test() {
-        println!("lab-4 elf reject test: FAIL");
-        halt();
-    }
-    println!("lab-4 elf reject test: PASS");
-
-    let process = match UserProcess::from_elf(user_image::USER_ELF) {
-        Ok(process) => process,
-        Err(error) => {
-            println!("lab-4 elf load: FAIL: {}", error);
-            halt();
-        }
-    };
-    println!(
-        "lab-4 elf: pid={} entry={:#x} segments={}",
-        process.pid, process.entry, process.segment_count
-    );
-
-    if !trap_user::layout_ok() {
-        println!("lab-4 context test: FAIL");
-        halt();
-    }
-    println!("lab-4 context test: PASS");
-
-    if !process.layout_check() {
-        println!("lab-4 address-space test: FAIL");
-        halt();
-    }
-    println!("lab-4 address-space test: PASS");
-
-    let kernel_sp = process.kernel_sp();
-    install(process);
-
-    // `init` disables S-mode interrupts before pointing stvec at the
-    // trampoline. `sret` re-enables them from the saved SPIE bit after the
-    // user page table is active.
-    trap_user::init();
-
-    let mut current = TaskContext::zero();
-    let mut next = TaskContext::zero();
-    next.goto_trap_return(kernel_sp);
-    unsafe {
-        task_context::switch(&mut current, &mut next);
-    }
-    halt()
 }

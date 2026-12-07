@@ -60,11 +60,14 @@ user_vector:
     # handler can keep using the fixed virtual address after `satp` changes.
     ld t0,   272(sp)        # kernel_satp
     ld t1,   288(sp)        # trap_handler
+    ld t2,   296(sp)        # kernel_tp (hart id)
     ld sp,   280(sp)        # kernel_sp
     csrw satp, t0
     sfence.vma
+    mv tp, t2
 
-    li a0, 0x7fffe000
+    # The Rust handler locates the current trap frame from the process slot,
+    # so no fixed kernel virtual address is required here.
     jr t1
 
 user_restore:

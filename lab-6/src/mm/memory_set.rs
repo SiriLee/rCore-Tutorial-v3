@@ -1,6 +1,6 @@
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use super::{PageTable, PhysAddr, PhysPageNum, PteFlags, VirtAddr, VirtPageNum, PAGE_SIZE};
+use super::{PageTable, PhysPageNum, PteFlags, VirtAddr, VirtPageNum, PAGE_SIZE};
 use crate::process::TRAMPOLINE;
 
 const MEMORY_END: usize = 0x8800_0000;
@@ -8,7 +8,6 @@ const UART_BASE: usize = 0x1000_0000;
 /// PLIC 的 priority、hart 0 S-context enable 与 threshold/claim 三页。
 const PLIC_BASES: [usize; 3] = [0x0c00_0000, 0x0c00_2000, 0x0c20_1000];
 static KERNEL_TOKEN: AtomicUsize = AtomicUsize::new(0);
-static KERNEL_PAGE_TABLE: AtomicUsize = AtomicUsize::new(0);
 
 extern "C" {
     fn user_vector();
@@ -248,10 +247,6 @@ pub fn kernel_space_init() -> Result<(), &'static str> {
         core::arch::asm!("fence");
     }
     let token = (8usize << 60) | page_table.root_ppn().0;
-    KERNEL_PAGE_TABLE.store(
-        &mut page_table as *mut PageTable as usize,
-        Ordering::Release,
-    );
     KERNEL_TOKEN.store(token, Ordering::Release);
     // 页表必须终身有效：先发布再 forget，否则 root 与中间页会被 Drop 回空闲链表。
     core::mem::forget(page_table);
@@ -281,25 +276,4 @@ fn check_no_write_execute(
 
 pub fn kernel_token() -> usize {
     KERNEL_TOKEN.load(Ordering::Acquire)
-}
-
-/// Add a leaf mapping to the already published kernel page table.
-///
-/// Lab 4 uses this to map `TRAP_CONTEXT` at the same virtual address in the
-/// kernel page table, so the trampoline can pass that address to the Rust
-/// handler after switching `satp`. Only hart 0 may call this during startup.
-pub fn kernel_map(vpn: VirtPageNum, ppn: PhysPageNum, flags: PteFlags) -> Result<(), &'static str> {
-    let pointer = KERNEL_PAGE_TABLE.load(Ordering::Acquire);
-    if pointer == 0 {
-        return Err("kernel map: page table is not published");
-    }
-    // Safety: the pointer comes from the leaked PageTable in
-    // `kernel_space_init`; it stays valid for the whole kernel lifetime and
-    // only hart 0 mutates the table during process construction.
-    let page_table = unsafe { &mut *(pointer as *mut PageTable) };
-    page_table.map(vpn, ppn, flags)?;
-    unsafe {
-        core::arch::asm!("sfence.vma");
-    }
-    Ok(())
 }

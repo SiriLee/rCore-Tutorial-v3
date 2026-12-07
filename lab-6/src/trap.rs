@@ -8,6 +8,14 @@ unsafe extern "C" {
     fn kernel_vector();
 }
 
+/// Point this hart at the kernel trap entry. Called when leaving U-mode for the
+/// kernel and again before the scheduler re-enables interrupts.
+pub fn set_kernel_entry() {
+    unsafe {
+        arch::set_stvec(kernel_vector as *const () as usize);
+    }
+}
+
 #[repr(C)]
 pub struct KernelTrapContext {
     pub x: [usize; 32],
@@ -22,9 +30,7 @@ pub fn init_global() {
 }
 
 pub fn init_hart() {
-    unsafe {
-        arch::set_stvec(kernel_vector as *const () as usize);
-    }
+    set_kernel_entry();
     plic::init_hart(arch::hart_id());
     // 总开关必须是最后一步：入口和 PLIC 都就绪后才允许中断到达。
     arch::enable_supervisor_trap_interrupts();

@@ -4,7 +4,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::arch;
 
-pub const INTERVAL: usize = 1_000_000;
+pub const INTERVAL: usize = 200_000;
 const CLINT_MTIME: usize = 0x0200_bff8;
 const CLINT_MTIMECMP: usize = 0x0200_4000;
 const MAX_HARTS: usize = 2;
@@ -40,6 +40,9 @@ pub unsafe fn init_machine(hart_id: usize) {
 pub fn update(hart_id: usize) {
     if hart_id == 0 {
         TICKS.fetch_add(1, Ordering::AcqRel);
+        // Timer sleepers wait on the stable address of the global tick
+        // counter; every tick wakes them so they can re-check the deadline.
+        crate::process_table::wakeup(ticks_channel());
     }
     // 两个 hart 都要清自己的 SSIP，否则会反复进入同一个软件中断。
     arch::clear_supervisor_software_interrupt();
@@ -47,4 +50,8 @@ pub fn update(hart_id: usize) {
 
 pub fn ticks() -> usize {
     TICKS.load(Ordering::Acquire)
+}
+
+pub fn ticks_channel() -> usize {
+    core::ptr::addr_of!(TICKS) as usize
 }

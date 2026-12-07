@@ -7,6 +7,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 static TRAPS_READY: AtomicBool = AtomicBool::new(false);
+static INIT_READY: AtomicBool = AtomicBool::new(false);
 
 mod arch;
 #[macro_use]
@@ -15,9 +16,13 @@ mod mm;
 mod mmap;
 mod plic;
 mod process;
+mod process_table;
+mod scheduler;
+mod sleep_lock;
 mod sync;
 mod syscall;
 mod task_context;
+mod test_state;
 mod timer;
 mod trap;
 mod trap_user;
@@ -30,6 +35,12 @@ core::arch::global_asm!(include_str!("entry.S"));
 core::arch::global_asm!(include_str!("trap.S"));
 core::arch::global_asm!(include_str!("trap_user.S"));
 core::arch::global_asm!(include_str!("switch.S"));
+
+fn halt() -> ! {
+    loop {
+        arch::wait_for_interrupt();
+    }
+}
 
 #[no_mangle]
 extern "C" fn start(hart_id: usize) -> ! {
@@ -50,6 +61,27 @@ extern "C" fn start(hart_id: usize) -> ! {
         timer::init_machine(hart_id);
         asm!("mret", options(noreturn));
     }
+}
+
+fn create_root() -> Result<usize, &'static str> {
+    let slot = process_table::alloc()?;
+    let result = (|| -> Result<usize, &'static str> {
+        let process = process::UserProcess::from_elf(user_image::USER_ELF, slot)?;
+        if !process.layout_check() {
+            return Err("root address-space check failed");
+        }
+        println!(
+            "lab-6 root: slot={} entry={:#x} segments={}",
+            slot, process.entry, process.segment_count
+        );
+        process_table::publish(slot, process, None);
+        process_table::set_root(slot);
+        Ok(slot)
+    })();
+    if result.is_err() {
+        let _ = process_table::free(slot);
+    }
+    result
 }
 
 #[no_mangle]
@@ -81,9 +113,7 @@ extern "C" fn rust_main() -> ! {
 
         if !mm::run_tests() {
             println!("hart 0: memory self-test failed, paging left disabled");
-            loop {
-                arch::wait_for_interrupt();
-            }
+            halt();
         }
     }
 
@@ -113,30 +143,53 @@ extern "C" fn rust_main() -> ! {
     }
     println!("hart {} traps enabled", hart_id);
 
-    // Both harts must participate in the node-pool barrier before hart 1
-    // settles into its idle loop.
+    // Both harts must participate in the mmap node-pool barrier before either
+    // enters the process table.
     mmap::pool_hart_test(hart_id);
 
     if hart_id == 0 {
-        let context_ok = trap::context_layout_ok();
+        let context_ok = trap::context_layout_ok() && trap_user::layout_ok();
         println!(
             "lab-3 context test: {}",
             if context_ok { "PASS" } else { "FAIL" }
         );
-
         while timer::ticks() < 3 {
             arch::wait_for_interrupt();
         }
         println!("lab-3 timer test: PASS ticks={}", timer::ticks());
-
-        // Lab 4: only hart 0 enters the single first user process. Hart 1
-        // keeps servicing delegated timer interrupts in the kernel trap path.
-        process::start();
     }
 
-    loop {
-        arch::wait_for_interrupt();
+    // 阶段五：进程表并发自检。Hart 1 在这里等待 hart 0 完成初始化。
+    let table_ok = process_table::concurrency_test(hart_id);
+    if hart_id == 0 && !table_ok {
+        println!("lab-6 process-table: FAIL");
+        halt();
     }
+
+    if hart_id == 0 {
+        if !process::elf_reject_test() {
+            println!("lab-4 elf reject test: FAIL");
+            halt();
+        }
+        println!("lab-4 elf reject test: PASS");
+
+        match create_root() {
+            Ok(_) => {}
+            Err(error) => {
+                println!("lab-6 root creation: FAIL: {}", error);
+                halt();
+            }
+        }
+        // All address spaces and the fixed table are ready; both harts may now
+        // enter their own scheduler loop.
+        INIT_READY.store(true, Ordering::Release);
+    } else {
+        while !INIT_READY.load(Ordering::Acquire) {
+            core::hint::spin_loop();
+        }
+    }
+
+    scheduler::scheduler()
 }
 
 #[panic_handler]

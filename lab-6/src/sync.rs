@@ -98,28 +98,3 @@ impl Drop for SpinLockGuard<'_> {
         pop_off();
     }
 }
-
-pub fn interrupt_nesting_selftest() -> bool {
-    let original = intr_get();
-
-    let outer = crate::sync::SpinLock::new();
-    let inner = crate::sync::SpinLock::new();
-
-    {
-        let _outer_guard = outer.lock();
-        if intr_get() {
-            return false;
-        }
-        {
-            let _inner_guard = inner.lock();
-            if intr_get() {
-                return false;
-            }
-        }
-        if intr_get() {
-            return false;
-        }
-    }
-
-    intr_get() == original
-}

@@ -63,6 +63,7 @@ impl PageTableEntry {
         self.0 & (PteFlags::R.bits() | PteFlags::W.bits() | PteFlags::X.bits()) != 0
     }
 
+    #[allow(dead_code)]
     pub fn is_writable_without_readable(self) -> bool {
         self.0 & PteFlags::W.bits() != 0 && self.0 & PteFlags::R.bits() == 0
     }
