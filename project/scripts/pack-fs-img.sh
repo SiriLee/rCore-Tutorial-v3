@@ -17,6 +17,7 @@ make -C os build
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE/src" "$STAGE/bin"
+: > "$STAGE/bin/.linux-abi"
 
 cp user/src/bin/*.rs "$STAGE/src/"
 find "$USER_BIN" -maxdepth 1 -type f ! -name fs.img -exec cp {} "$STAGE/bin/" \;
@@ -29,13 +30,23 @@ stage_program() {
     echo "staged: $name"
 }
 
-stage_program min_raw  "$PROJECT/build/min_raw"
-stage_program min_std  "$PROJECT/build/min_std"
+stage_linux_program() {
+    local name="$1" src="$2"
+    stage_program "$name" "$src"
+    printf '%s\n' "$name" >> "$STAGE/bin/.linux-abi"
+}
+
+stage_linux_program min_raw  "$PROJECT/build/min_raw"
+stage_linux_program min_eno  "$PROJECT/build/min_eno"
+stage_linux_program min_std  "$PROJECT/build/min_std"
 
 # Optional third-party programs (fetched manually, see third_party/README.md).
 if [ -f "$PROJECT/third_party/bin/busybox" ]; then
-    stage_program busybox "$PROJECT/third_party/bin/busybox"
+    stage_linux_program busybox "$PROJECT/third_party/bin/busybox"
 fi
+
+# The manifest is a hidden easy-fs file, so `ls` without `-a` does not show it.
+: > "$STAGE/src/.linux-abi.rs"
 
 (cd easy-fs-fuse && cargo run --release -- -s "../$STAGE/src/" -t "../$STAGE/bin/")
 cp "$STAGE/bin/fs.img" "$USER_BIN/fs.img"

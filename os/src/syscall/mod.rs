@@ -36,6 +36,7 @@ const SYSCALL_KEY_PRESSED: usize = 3001;
 mod fs;
 mod gui;
 mod input;
+mod linux;
 mod net;
 mod process;
 mod sync;
@@ -44,12 +45,23 @@ mod thread;
 use fs::*;
 use gui::*;
 use input::*;
+use linux::*;
 use net::*;
 use process::*;
 use sync::*;
 use thread::*;
 
-pub fn syscall(syscall_id: usize, args: [usize; 3]) -> isize {
+use crate::task::{Abi, current_process};
+
+pub fn syscall(syscall_id: usize, args: [usize; 6]) -> isize {
+    let abi = current_process().inner_exclusive_access().abi;
+    match abi {
+        Abi::RCore => syscall_rcore(syscall_id, args),
+        Abi::Linux => syscall_linux(syscall_id, args),
+    }
+}
+
+fn syscall_rcore(syscall_id: usize, args: [usize; 6]) -> isize {
     match syscall_id {
         SYSCALL_DUP => sys_dup(args[0]),
         SYSCALL_CONNECT => sys_connect(args[0] as _, args[1] as _, args[2] as _),
@@ -85,6 +97,6 @@ pub fn syscall(syscall_id: usize, args: [usize; 3]) -> isize {
         SYSCALL_FRAMEBUFFER_FLUSH => sys_framebuffer_flush(),
         SYSCALL_EVENT_GET => sys_event_get(),
         SYSCALL_KEY_PRESSED => sys_key_pressed(),
-        _ => panic!("Unsupported syscall_id: {}", syscall_id),
+        _ => -ENOSYS,
     }
 }

@@ -1,13 +1,15 @@
 use crate::fs::{OpenFlags, open_file};
 use crate::mm::{translated_ref, translated_refmut, translated_str};
 use crate::task::{
-    SignalFlags, current_process, current_task, current_user_token, exit_current_and_run_next,
+    Abi, SignalFlags, current_process, current_task, current_user_token, exit_current_and_run_next,
     pid2process, suspend_current_and_run_next,
 };
 use crate::timer::get_time_ms;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+
+const ENOENT: isize = 2;
 
 pub fn sys_exit(exit_code: i32) -> ! {
     exit_current_and_run_next(exit_code);
@@ -55,16 +57,35 @@ pub fn sys_exec(path: *const u8, mut args: *const usize) -> isize {
             args = args.add(1);
         }
     }
+    let abi = if linux_abi_requested(path.as_str()) {
+        Abi::Linux
+    } else {
+        Abi::RCore
+    };
     if let Some(app_inode) = open_file(path.as_str(), OpenFlags::RDONLY) {
         let all_data = app_inode.read_all();
         let process = current_process();
         let argc = args_vec.len();
-        process.exec(all_data.as_slice(), args_vec);
+        process.exec(all_data.as_slice(), args_vec, abi);
         // return argc because cx.x[10] will be covered with it later
-        argc as isize
+        if abi == Abi::Linux { 0 } else { argc as isize }
     } else {
-        -1
+        if abi == Abi::Linux { -ENOENT } else { -1 }
     }
+}
+
+/// The image packer writes a small `.linux-abi` manifest listing programs
+/// that must be started with the Linux convention.  The Linux binary itself
+/// is not modified; the manifest is the prototype's binfmt registration.
+fn linux_abi_requested(path: &str) -> bool {
+    open_file(".linux-abi", OpenFlags::RDONLY)
+        .map(|inode| {
+            let data = inode.read_all();
+            core::str::from_utf8(&data)
+                .map(|text| text.lines().any(|line| line.trim() == path))
+                .unwrap_or(false)
+        })
+        .unwrap_or(false)
 }
 
 /// If there is not a child process whose pid is same as given, return -1.

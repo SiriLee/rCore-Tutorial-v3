@@ -36,4 +36,5 @@ project/scripts/run-qemu.sh          # 启动 QEMU（退出：Ctrl-A 后按 X）
 
 - 可行性验证**已完成**：三个拦路问题均已定位（见 `docs/feasibility.md`）。
 - 2026-12-03：装载器已按 ELF 段的页内偏移放置各段；`min_raw` 在 QEMU 中打印预期字符串并正常退出，不再触发非法指令。证据见 `evidence/2026-12-03-minraw-ok.log`；`hello_world`、`cmdline_args`、`filetest_simple` 回归通过（`evidence/2026-12-03-regression-smoke.log`）。
-- 下一步：任务 1.2（Linux 启动栈）与第 2 组（6 参数入口、进程级 ABI 标记、`-ENOSYS` 降级），之后才能让 `min_std` 走到 `main`。
+- 2026-12-13：完成 Linux 进程模式：镜像中的 `.linux-abi` 清单决定 ABI；系统调用入口支持 6 个参数；按 Linux 约定构造 `argc/argv/envp/auxv` 启动栈；补齐启动所需的 `brk`、匿名 `mmap`、`set_tid_address` 和最小信号调用。`min_std hello world` 输出 `[B] argv = ["min_std", "hello", "world"]`；`min_eno` 收到 `-ENOSYS` 后内核继续运行。证据见 `evidence/2026-12-13-m2-*.log`。日志中的 `[linux]` 行是临时系统调用轨迹。
+- 下一步：G3 的文件类调用（`fstat`/`getdents64`/`lseek`/`openat`）与进程类调用（`clone`/`execve`/`wait4`），然后运行 busybox。

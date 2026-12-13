@@ -2,7 +2,7 @@ use super::{FrameTracker, frame_alloc};
 use super::{PTEFlags, PageTable, PageTableEntry};
 use super::{PhysAddr, PhysPageNum, VirtAddr, VirtPageNum};
 use super::{StepByOne, VPNRange};
-use crate::config::{MEMORY_END, MMIO, PAGE_SIZE, TRAMPOLINE};
+use crate::config::{MEMORY_END, MMIO, PAGE_SIZE, TRAMPOLINE, USER_HEAP_GAP};
 use crate::sync::UPIntrFreeCell;
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
@@ -27,6 +27,18 @@ unsafe extern "C" {
 lazy_static! {
     pub static ref KERNEL_SPACE: Arc<UPIntrFreeCell<MemorySet>> =
         Arc::new(unsafe { UPIntrFreeCell::new(MemorySet::new_kernel()) });
+}
+
+/// Information recorded while loading an ELF image.  Linux process startup
+/// needs more than the entry point: it also needs the program headers, the
+/// initial program break, and the base of the user stack.
+pub struct ElfInfo {
+    pub entry: usize,
+    pub ustack_base: usize,
+    pub brk: usize,
+    pub phdr: usize,
+    pub phnum: usize,
+    pub phent: usize,
 }
 
 pub fn kernel_token() -> usize {
@@ -173,9 +185,9 @@ impl MemorySet {
         }
         memory_set
     }
-    /// Include sections in elf and trampoline,
-    /// also returns user_sp_base and entry point.
-    pub fn from_elf(elf_data: &[u8]) -> (Self, usize, usize) {
+    /// Include sections in elf and trampoline.  The returned [`ElfInfo`]
+    /// records the values needed by the Linux process startup code.
+    pub fn from_elf(elf_data: &[u8]) -> (Self, ElfInfo) {
         let mut memory_set = Self::new_bare();
         // map trampoline
         memory_set.map_trampoline();
@@ -185,10 +197,18 @@ impl MemorySet {
         let magic = elf_header.pt1.magic;
         assert_eq!(magic, [0x7f, 0x45, 0x4c, 0x46], "invalid elf!");
         let ph_count = elf_header.pt2.ph_count();
+        let ph_offset = elf_header.pt2.ph_offset();
+        let mut phdr_addr = 0;
         let mut max_end_vpn = VirtPageNum(0);
         for i in 0..ph_count {
             let ph = elf.program_header(i).unwrap();
             if ph.get_type().unwrap() == xmas_elf::program::Type::Load {
+                // The program headers are only addressable if some PT_LOAD
+                // segment contains them.  Linux programs are normally built
+                // that way; record the address for AT_PHDR.
+                if ph.offset() <= ph_offset && ph_offset < ph.offset() + ph.file_size() {
+                    phdr_addr = ph.virtual_addr() as usize + (ph_offset - ph.offset()) as usize;
+                }
                 let start_va: VirtAddr = (ph.virtual_addr() as usize).into();
                 let end_va: VirtAddr = ((ph.virtual_addr() + ph.mem_size()) as usize).into();
                 let mut map_perm = MapPermission::U;
@@ -216,12 +236,18 @@ impl MemorySet {
             }
         }
         let max_end_va: VirtAddr = max_end_vpn.into();
-        let mut user_stack_base: usize = max_end_va.into();
-        user_stack_base += PAGE_SIZE;
+        let brk: usize = max_end_va.into();
+        let user_stack_base = brk + USER_HEAP_GAP;
         (
             memory_set,
-            user_stack_base,
-            elf.header.pt2.entry_point() as usize,
+            ElfInfo {
+                entry: elf.header.pt2.entry_point() as usize,
+                ustack_base: user_stack_base,
+                brk,
+                phdr: phdr_addr,
+                phnum: ph_count as usize,
+                phent: elf_header.pt2.ph_entry_size() as usize,
+            },
         )
     }
     pub fn from_existed_user(user_space: &MemorySet) -> MemorySet {
