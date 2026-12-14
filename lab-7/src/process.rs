@@ -446,6 +446,14 @@ impl UserProcess {
         if max_end > stack_bottom {
             return Err("process: ELF data overlaps the user stack");
         }
+        // The heap must start on a fresh page: `max_end` may point just past
+        // the last byte of a read-only LOAD segment, and publishing that
+        // unaligned address would let the first heap store land in the
+        // segment's (still read-only) final page.
+        let heap_base = VirtAddr(max_end).ceil().0 * mm::PAGE_SIZE;
+        if heap_base > stack_bottom {
+            return Err("process: heap start overlaps the user stack");
+        }
         let user_sp = USER_STACK_TOP;
 
         for page in 0..USER_STACK_PAGES {
@@ -484,8 +492,8 @@ impl UserProcess {
         }
 
         Ok(Self {
-            heap_base: max_end,
-            heap_top: max_end,
+            heap_base,
+            heap_top: heap_base,
             stack_bottom,
             user_stack_pages: USER_STACK_PAGES,
             entry: header.entry,

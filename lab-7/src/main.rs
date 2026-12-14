@@ -12,6 +12,7 @@ static INIT_READY: AtomicBool = AtomicBool::new(false);
 mod arch;
 #[macro_use]
 mod console;
+mod disk_syscall;
 mod mm;
 mod mmap;
 mod plic;
@@ -30,6 +31,7 @@ mod uart;
 mod user_access;
 mod user_image;
 mod user_vm;
+mod virtio;
 
 core::arch::global_asm!(include_str!("entry.S"));
 core::arch::global_asm!(include_str!("trap.S"));
@@ -143,6 +145,13 @@ extern "C" fn rust_main() -> ! {
     }
     println!("hart {} traps enabled", hart_id);
 
+    // The disk is probed only after paging, the MMIO mapping, PLIC and traps
+    // are all live. The root process is published later, so the filesystem is
+    // installed before any user can issue a disk system call.
+    if hart_id == 0 {
+        lab7_disk_test();
+    }
+
     // Both harts must participate in the mmap node-pool barrier before either
     // enters the process table.
     mmap::pool_hart_test(hart_id);
@@ -197,4 +206,109 @@ fn panic(_info: &PanicInfo<'_>) -> ! {
     loop {
         arch::wait_for_interrupt();
     }
+}
+
+/// Boot-time disk checks: real VirtIO reads, superblock validation, one
+/// bitmap allocate/free round trip and a write/flush/reload cache test. The
+/// filesystem is installed for user system calls only after every check
+/// succeeds.
+fn lab7_disk_test() {
+    use lab7_disk::fs::FileSystem;
+
+    let device = match virtio::VirtioBlock::init() {
+        Ok(device) => device,
+        Err(error) => {
+            println!("lab-7 virtio init: FAIL: {:?}", error);
+            halt();
+        }
+    };
+    let mut fs = match FileSystem::open(device) {
+        Ok(fs) => fs,
+        Err(error) => {
+            println!("lab-7 superblock: FAIL: {:?}", error);
+            halt();
+        }
+    };
+
+    let sb = fs.superblock();
+    println!(
+        "lab-7 layout: blocks={} inodes={} data_start={}",
+        sb.total_blocks, sb.total_inodes, sb.data_firstblock
+    );
+
+    let inode = match fs.alloc_inode() {
+        Ok(inode) => inode,
+        Err(error) => {
+            println!("lab-7 alloc inode: FAIL: {:?}", error);
+            halt();
+        }
+    };
+    let block = match fs.alloc_block() {
+        Ok(block) => block,
+        Err(error) => {
+            println!("lab-7 alloc block: FAIL: {:?}", error);
+            halt();
+        }
+    };
+    if fs.free_inode(inode).is_err() || fs.free_block(block).is_err() {
+        println!("lab-7 bitmap: FAIL: cannot release boot resources");
+        halt();
+    }
+    println!("lab-7 bitmap test: PASS");
+
+    // Use a block outside the freshly allocated bitmap slot so this test does
+    // not change the user-visible allocation state.
+    let handle = match fs.get_block(sb.data_firstblock + 500) {
+        Ok(handle) => handle,
+        Err(error) => {
+            println!("lab-7 get block: FAIL: {:?}", error);
+            halt();
+        }
+    };
+    let data = match fs.block_data_mut(handle) {
+        Ok(data) => data,
+        Err(error) => {
+            println!("lab-7 block data: FAIL: {:?}", error);
+            halt();
+        }
+    };
+    data[0] = 0x7a;
+    if fs.write_block(handle).is_err() {
+        println!("lab-7 write block: FAIL");
+        halt();
+    }
+    if fs.put_block(handle).is_err() {
+        println!("lab-7 put block: FAIL");
+        halt();
+    }
+
+    // Drop the inactive page so the next read must come from the device, not
+    // from the cached copy left by the write path.
+    let _ = fs.flush_buffers(8);
+    let handle = match fs.get_block(sb.data_firstblock + 500) {
+        Ok(handle) => handle,
+        Err(error) => {
+            println!("lab-7 reload block: FAIL: {:?}", error);
+            halt();
+        }
+    };
+    let ok = fs
+        .block_data(handle)
+        .map(|data| data[0] == 0x7a)
+        .unwrap_or(false);
+    let _ = fs.put_block(handle);
+    if !ok {
+        println!("lab-7 buffer read-write: FAIL: data did not persist");
+        halt();
+    }
+    println!("lab-7 buffer read-write test: PASS");
+
+    let irqs = virtio::irq_count();
+    if irqs == 0 {
+        println!("lab-7 virtio irq test: FAIL: no disk interrupt");
+        halt();
+    }
+    println!("lab-7 virtio irq test: PASS count={}", irqs);
+
+    disk_syscall::install(fs);
 }

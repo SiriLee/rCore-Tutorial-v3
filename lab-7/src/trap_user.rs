@@ -141,6 +141,8 @@ pub extern "C" fn user_trap_handler() -> ! {
         let irq = crate::plic::claim();
         if irq == crate::plic::UART_IRQ {
             crate::uart::handle_interrupt_user();
+        } else if irq == crate::plic::VIRTIO_IRQ {
+            crate::virtio::interrupt();
         } else if irq != 0 {
             println!("lab-5 unknown external interrupt: irq={}", irq);
         }

@@ -5,6 +5,10 @@ use crate::process::TRAMPOLINE;
 
 const MEMORY_END: usize = 0x8800_0000;
 const UART_BASE: usize = 0x1000_0000;
+/// QEMU `virt` legacy VirtIO-MMIO block device. The driver accesses its
+/// registers directly with volatile loads/stores, so the page must be mapped
+/// as readable/writable but never executable.
+const VIRTIO_BASE: usize = 0x1000_1000;
 /// PLIC 的 priority、hart 0 S-context enable 与 threshold/claim 三页。
 const PLIC_BASES: [usize; 3] = [0x0c00_0000, 0x0c00_2000, 0x0c20_1000];
 static KERNEL_TOKEN: AtomicUsize = AtomicUsize::new(0);
@@ -181,6 +185,13 @@ pub fn kernel_space_init() -> Result<(), &'static str> {
         UART_BASE + PAGE_SIZE,
         PteFlags::R | PteFlags::W,
     )?;
+    // The VirtIO register page must be present before the driver is probed.
+    map_identity_range(
+        &mut page_table,
+        VIRTIO_BASE,
+        VIRTIO_BASE + PAGE_SIZE,
+        PteFlags::R | PteFlags::W,
+    )?;
     // 分页启用后 handler 还要访问 PLIC；三页都必须恒等映射且可读写。
     for base in PLIC_BASES {
         map_identity_range(
@@ -228,6 +239,7 @@ pub fn kernel_space_init() -> Result<(), &'static str> {
         "bss",
     )?;
     check_page(&page_table, UART_BASE, true, true, false, "uart")?;
+    check_page(&page_table, VIRTIO_BASE, true, true, false, "virtio")?;
     for base in PLIC_BASES {
         check_page(&page_table, base, true, true, false, "plic")?;
     }
@@ -237,6 +249,7 @@ pub fn kernel_space_init() -> Result<(), &'static str> {
         check_no_write_execute(&page_table, start, end)?;
     }
     check_no_write_execute(&page_table, UART_BASE, UART_BASE + PAGE_SIZE)?;
+    check_no_write_execute(&page_table, VIRTIO_BASE, VIRTIO_BASE + PAGE_SIZE)?;
     for base in PLIC_BASES {
         check_no_write_execute(&page_table, base, base + PAGE_SIZE)?;
     }

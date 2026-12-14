@@ -61,6 +61,8 @@ fn handle_external_interrupt() {
     let irq = plic::claim();
     if irq == plic::UART_IRQ {
         uart::handle_interrupt();
+    } else if irq == plic::VIRTIO_IRQ {
+        crate::virtio::interrupt();
     } else if irq != 0 {
         println!("lab-3 unknown external interrupt: irq={}", irq);
     }

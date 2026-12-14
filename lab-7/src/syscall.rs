@@ -12,7 +12,7 @@ use crate::process_table;
 use crate::sleep_lock::SleepLock;
 use crate::test_state;
 use crate::trap_user::UserTrapContext;
-use crate::{mmap, process, user_vm};
+use crate::{disk_syscall, mmap, process, user_vm};
 
 pub const SYS_COPYOUT: usize = 1;
 pub const SYS_COPYIN: usize = 2;
@@ -286,6 +286,7 @@ pub fn dispatch(context: &mut UserTrapContext) -> isize {
             process_table::sleep_ticks(arg0);
             0
         }
+        14..=24 => disk_syscall::dispatch(context.x[17], arg0, arg1),
         number => {
             // The user test uses syscall 0 with the source line in a0 as a
             // non-panicking failure diagnostic.
