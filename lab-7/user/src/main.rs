@@ -116,8 +116,11 @@ pub extern "C" fn _start() -> ! {
     let second = syscall(SYS_FORK, 0);
     check(second >= 0);
 
-    for _ in 0..8 {
-        print_str(b"lab-6 lock probe\n\0");
+    // One visible marker plus empty-string calls still exercise the print
+    // sleeping lock without flooding the bounded QEMU acceptance window.
+    print_str(b"lab-6 lock probe\n\0");
+    for _ in 0..64 {
+        print_str(b"\0");
     }
 
     if first == 0 {

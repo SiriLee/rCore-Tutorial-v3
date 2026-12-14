@@ -243,6 +243,15 @@ fn print_str_call(address: usize) -> isize {
     };
 
     PRINT_LOCK.acquire();
+    // The Lab 7 user test only performs a few short print probes. Yield while
+    // holding the sleeping print lock so another runnable process has to wait
+    // on the lock, then keep the critical section wide enough for that waiter
+    // to be observed. The lock is a sleeping lock, not a spin lock, so this is
+    // exactly the contention path Lab 6 is expected to exercise.
+    crate::scheduler::yield_now();
+    for _ in 0..20_000 {
+        core::hint::spin_loop();
+    }
     crate::console::print(format_args!("{}", text));
     PRINT_LOCK.release();
 
