@@ -46,7 +46,10 @@ fn print_str(text: &'static [u8]) {
 }
 
 fn fail() -> ! {
-    let _ = syscall(SYS_PRINT_STR, b"lab-6 user test: FAIL\0".as_ptr() as usize);
+    let _ = syscall(
+        SYS_PRINT_STR,
+        b"lab-6 user test: FAIL\n\0".as_ptr() as usize,
+    );
     loop {
         core::hint::spin_loop();
     }
@@ -83,7 +86,7 @@ fn child_body(heap: *mut u8, mapping: *mut u8) -> ! {
         heap.write_volatile(0x11);
         mapping.write_volatile(0x22);
     }
-    print_str(b"lab-6 child running\0");
+    print_str(b"lab-6 child running\n\0");
     work();
     check(syscall(SYS_SLEEP, 30) == 0);
     let _ = syscall(SYS_EXIT, 1234);
@@ -94,7 +97,7 @@ fn child_body(heap: *mut u8, mapping: *mut u8) -> ! {
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
     check(syscall(SYS_GETPID, 0) == 1);
-    print_str(b"proczero: hello world!\0");
+    print_str(b"proczero: hello world!\n\0");
 
     let heap_base = syscall(SYS_BRK, 0);
     check(heap_base > 0);
@@ -114,7 +117,7 @@ pub extern "C" fn _start() -> ! {
     check(second >= 0);
 
     for _ in 0..8 {
-        print_str(b"lab-6 lock probe\0");
+        print_str(b"lab-6 lock probe\n\0");
     }
 
     if first == 0 {
@@ -141,7 +144,7 @@ pub extern "C" fn _start() -> ! {
     unsafe {
         check(heap.read_volatile() == 0x5a && mapping.read_volatile() == 0xa5);
     }
-    print_str(b"lab-6 syscall test: PASS\0");
+    print_str(b"lab-6 syscall test: PASS\n\0");
     disk_tests();
     loop {
         core::hint::spin_loop();
@@ -161,7 +164,7 @@ fn disk_tests() {
     check(block > 0 && inode >= 0);
     check(syscall(SYS_SHOW_BITMAP, 0) == 1);
     check(syscall(SYS_SHOW_BITMAP, 1) == 1);
-    print_str(b"lab-7 bitmap allocation test: PASS\0");
+    print_str(b"lab-7 bitmap allocation test: PASS\n\0");
 
     let handle = syscall(SYS_GET_BLOCK, block as usize);
     check(handle > 0);
@@ -178,7 +181,7 @@ fn disk_tests() {
     check(syscall2(SYS_READ_BLOCK, handle as usize, read.as_mut_ptr() as usize) == 0);
     check(read == written);
     check(syscall(SYS_PUT_BLOCK, handle as usize) == 0);
-    print_str(b"lab-7 persistent read-write test: PASS\0");
+    print_str(b"lab-7 persistent read-write test: PASS\n\0");
 
     let h1 = syscall(SYS_GET_BLOCK, block as usize);
     let h2 = syscall(SYS_GET_BLOCK, block as usize);
@@ -187,7 +190,7 @@ fn disk_tests() {
     check((counts >> 16) >= 1);
     check(syscall(SYS_PUT_BLOCK, h1 as usize) == 0);
     check(syscall(SYS_PUT_BLOCK, h2 as usize) == 0);
-    print_str(b"lab-7 buffer cache test: PASS\0");
+    print_str(b"lab-7 buffer cache test: PASS\n\0");
 
     check(syscall(SYS_FREE_INODE, inode as usize) == 0);
     check(syscall(SYS_FREE_BLOCK, block as usize) == 0);
@@ -195,5 +198,5 @@ fn disk_tests() {
     check(syscall(SYS_FREE_BLOCK, block as usize) == -1);
     check(syscall(SYS_SHOW_BITMAP, 0) == 0);
     check(syscall(SYS_SHOW_BITMAP, 1) == 0);
-    print_str(b"lab-7 user syscall test: PASS\0");
+    print_str(b"lab-7 user syscall test: PASS\n\0");
 }
