@@ -13,6 +13,7 @@ mod arch;
 #[macro_use]
 mod console;
 mod disk_syscall;
+mod lab8_test;
 mod mm;
 mod mmap;
 mod plic;
@@ -310,5 +311,5 @@ fn lab7_disk_test() {
     }
     println!("lab-7 virtio irq test: PASS count={}", irqs);
 
-    disk_syscall::install(fs);
+    disk_syscall::install(lab7_disk::file::FileLayer::from_fs(fs));
 }

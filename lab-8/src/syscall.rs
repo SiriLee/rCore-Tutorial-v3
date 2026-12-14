@@ -295,7 +295,7 @@ pub fn dispatch(context: &mut UserTrapContext) -> isize {
             process_table::sleep_ticks(arg0);
             0
         }
-        14..=24 => disk_syscall::dispatch(context.x[17], arg0, arg1),
+        14..=25 => disk_syscall::dispatch(context.x[17], arg0, arg1),
         number => {
             // The user test uses syscall 0 with the source line in a0 as a
             // non-panicking failure diagnostic.

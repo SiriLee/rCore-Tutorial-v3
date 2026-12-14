@@ -1,4 +1,5 @@
-//! Lab 7 disk system calls (numbers 14–24).
+//! Lab 7 disk system calls (numbers 14–24) and the Lab 8 file-system test
+//! entry point (number 25).
 //!
 //! The single VirtIO queue is shared by both harts, so every request is
 //! serialized by a sleeping lock. The lock is released while a waiter sleeps;
@@ -8,7 +9,7 @@
 use core::cell::UnsafeCell;
 
 use lab7_disk::buffer::N_BUFFER;
-use lab7_disk::fs::FileSystem;
+use lab7_disk::file::FileLayer;
 use lab7_disk::layout::BLOCK_SIZE;
 
 use crate::process;
@@ -26,11 +27,12 @@ pub const SYS_WRITE_BLOCK: usize = 21;
 pub const SYS_PUT_BLOCK: usize = 22;
 pub const SYS_SHOW_BUFFER: usize = 23;
 pub const SYS_FLUSH_BUFFER: usize = 24;
+pub const SYS_LAB8_TEST: usize = 25;
 
 /// The filesystem is installed once by hart 0 before any user process starts.
 /// Access is always guarded by `FS_LOCK`; `UnsafeCell` only expresses interior
 /// mutability, not concurrent access.
-struct FsCell(UnsafeCell<Option<FileSystem<VirtioBlock>>>);
+struct FsCell(UnsafeCell<Option<FileLayer<VirtioBlock>>>);
 
 // SAFETY: every access to the inner value happens while `FS_LOCK` is held.
 unsafe impl Sync for FsCell {}
@@ -40,7 +42,7 @@ static FS_LOCK: SleepLock = SleepLock::new();
 
 /// Publish the boot-time filesystem. Called before the root process is
 /// created, so no other hart can race with the initialization.
-pub fn install(fs: FileSystem<VirtioBlock>) {
+pub fn install(fs: FileLayer<VirtioBlock>) {
     // SAFETY: single initialization before `INIT_READY` is published.
     unsafe { *FS.0.get() = Some(fs) };
 }
@@ -59,16 +61,28 @@ fn resource_number(raw: usize) -> Result<u32, ()> {
     u32::try_from(raw).map_err(|_| ())
 }
 
+#[inline(never)]
 pub fn dispatch(number: usize, a0: usize, a1: usize) -> isize {
     FS_LOCK.acquire();
-    let result = unsafe { (*FS.0.get()).as_mut().ok_or(()) }
-        .and_then(|fs| dispatch_inner(fs, number, a0, a1));
+    let result = if number == SYS_LAB8_TEST {
+        match unsafe { (*FS.0.get()).as_mut() } {
+            Some(fs) => {
+                crate::lab8_test::run(fs);
+                0
+            }
+            None => -1,
+        }
+    } else {
+        let result = unsafe { (*FS.0.get()).as_mut().ok_or(()) }
+            .and_then(|fs| dispatch_inner(fs, number, a0, a1));
+        result.map(|value| value as isize).unwrap_or(-1)
+    };
     FS_LOCK.release();
-    result.map(|value| value as isize).unwrap_or(-1)
+    result
 }
 
 fn dispatch_inner(
-    fs: &mut FileSystem<VirtioBlock>,
+    fs: &mut FileLayer<VirtioBlock>,
     number: usize,
     a0: usize,
     a1: usize,
