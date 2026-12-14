@@ -1,14 +1,36 @@
-# Lab 7 起始覆盖层
+# Lab 7　块设备与磁盘空间管理
 
-将本目录内容覆盖到已通过验收的 Lab 6 工作副本。首次 `make build` 应通过；完成本实验之前，`make check` 不会报告 Lab 7 通过。
+本目录是继承已验收 Lab 6 的 Lab 7 实现，磁盘格式、VirtIO 驱动、镜像生成器和验收入口来自
+课程 starter，块缓冲、位图文件系统和系统调用接入由本实验完成。
 
-已提供的基础设施：
+## 实现内容
 
-- `tools/mkfs.rs`、`src/layout.rs`、`src/block.rs`：镜像生成、超级块格式和块设备接口。
-- `src/virtio.rs`：QEMU `virt` 的 legacy VirtIO-MMIO 单块读写驱动。
-- `Makefile`、`scripts/check.sh`：镜像构建、双 hart QEMU 启动与最终检查。
-- `user/src/main.rs`：保留 Lab 6 用户测试，并增加 Lab 7 系统调用测试。
+- `src/buffer.rs`：8 槽块缓冲，active/inactive LRU、引用保护、唯一映射、复用重新读盘、
+  显式写回和非活跃页回收。
+- `src/fs.rs`：超级块校验、inode 位图与数据块位图的跨块分配/释放、绝对块号换算与持久化。
+- `src/disk_syscall.rs`：14–24 号磁盘系统调用，全局文件系统由睡眠锁串行化，用户缓冲区经
+  `copy_to_user` / `copy_from_user`。
+- `src/virtio.rs` + `src/plic.rs` + `src/trap*.rs`：VirtIO-MMIO 寄存器页、PLIC IRQ 1、
+  内核/用户 trap 的设备中断确认。
+- `src/main.rs`：启动磁盘自检与超级块/位图/缓存/中断输出，安装文件系统后再创建 root。
+- `src/entry.S`：每 hart 启动栈扩大到 128 KiB。
+- `src/process.rs`：堆起点按页对齐，避免首次堆写落入 ELF 只读段最后一页。
 
-学生需要实现块缓冲、位图文件系统、用户态磁盘系统调用和全局文件系统接入；还需建立 VirtIO MMIO 映射，给 PLIC 增加磁盘 IRQ，并在内核与用户 trap 中确认设备中断。`src/lib.rs` 初始只声明已提供的基础模块，完成缓冲与文件系统模块后再声明它们。
+## 验证
 
-参考接口使用 14–24 号磁盘系统调用。磁盘 I/O 期间必须保持请求缓冲有效，不能持有自旋锁等待设备。块缓冲构造会占用较深的启动栈；两个 hart 的启动栈应扩大到每 hart 128 KiB。
+```bash
+make clean && make check
+```
+
+成功时 QEMU 输出 `lab-7 layout`、`lab-7 bitmap test`、`lab-7 buffer read-write test`、
+`lab-7 virtio irq test`、`lab-7 bitmap allocation test`、`lab-7 persistent read-write test`、
+`lab-7 buffer cache test`、`lab-7 user syscall test`，脚本最后输出 `lab-7 check: PASS`。
+
+宿主模块测试与规格校验：
+
+```bash
+cargo test --lib --target "$(rustc -vV | sed -n 's/^host: //p')"
+(cd .. && openspec validate --all --strict --no-interactive)
+```
+
+完整实验说明和验收截图见仓库根目录的 `实验报告.md` 与 `实验记录.md` 第 17–18 章。
