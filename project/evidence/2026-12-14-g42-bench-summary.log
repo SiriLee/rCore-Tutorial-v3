@@ -1,0 +1,15 @@
+# G2 syscall-overhead benchmark (2026-12-14)
+
+Program: 500,000 getpid(172) calls, timing get_time(169) before/after.
+Baseline kernel: 9c8ad8f4 (loader fix, 3-argument syscall entry, no ABI dispatch).
+Current kernel: a96fb6d3 + benchmark build (6-argument entry, per-process ABI dispatch).
+QEMU 8.2.2, same filesystem image, 3 runs each.
+
+baseline (ms): 3814, 3641, 3792
+current  (ms): 3698, 3879, 3782
+baseline median: 3792
+current median:  3782
+change: -10 ms (-0.26%) -> within the <5% target
+
+raw logs: project/evidence/2026-12-14-g42-bench-baseline.log
+          project/evidence/2026-12-14-g42-bench-current.log
