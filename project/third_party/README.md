@@ -18,9 +18,22 @@ file bin/busybox          # 应显示 statically linked
 
 ### 方式二：Alpine（musl）
 
-从 <https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/riscv64/> 取 `busybox-*.apk`，
-解包后用 `file` 确认所取二进制为 `statically linked`（Alpine 的默认 busybox 是动态链接的，
-需要确认后再放入 `bin/`）。
+从 <https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/riscv64/> 取
+`busybox-static-*.apk`（注意是 `static` 包，默认的 `busybox-*.apk` 是动态链接的）：
+
+```bash
+cd project/third_party
+curl -LO https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/riscv64/busybox-static-1.38.0-r9.apk
+mkdir -p bin unpacked
+tar -xzf busybox-static-*.apk -C unpacked
+cp unpacked/bin/busybox.static bin/busybox
+chmod +x bin/busybox
+file bin/busybox          # static-pie linked
+```
+
+Alpine 的 `busybox.static` 是 **static-pie（ET_DYN）**，不是普通的静态 ET_EXEC。
+内核装载器会把 ET_DYN 放到非零基址（当前为 `0x10000`），并给
+`AT_PHDR/AT_ENTRY` 加上同样的 load bias；程序自身的启动代码负责相对重定位。
 
 ## 使用
 

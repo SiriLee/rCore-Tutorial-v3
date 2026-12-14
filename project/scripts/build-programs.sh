@@ -32,8 +32,12 @@ rustc --target "$TARGET" -C linker=rust-lld -C panic=abort -C opt-level=2 \
       -C relocation-model=static -C link-arg=-static \
       -o "$OUT/min_file" programs/min_file.rs
 
+rustc --target "$TARGET" -C linker=rust-lld -C panic=abort -C opt-level=2 \
+      -C relocation-model=static -C link-arg=-static \
+      -o "$OUT/min_proc" programs/min_proc.rs
+
 rustc --target "$TARGET" -C linker=rust-lld -C opt-level=2 \
       -C target-feature=+crt-static \
       -o "$OUT/min_std" programs/min_std.rs
 
-ls -l "$OUT/min_raw" "$OUT/min_eno" "$OUT/min_file" "$OUT/min_std"
+ls -l "$OUT/min_raw" "$OUT/min_eno" "$OUT/min_file" "$OUT/min_proc" "$OUT/min_std"

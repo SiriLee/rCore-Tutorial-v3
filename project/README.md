@@ -38,4 +38,5 @@ project/scripts/run-qemu.sh          # 启动 QEMU（退出：Ctrl-A 后按 X）
 - 2026-12-03：装载器已按 ELF 段的页内偏移放置各段；`min_raw` 在 QEMU 中打印预期字符串并正常退出，不再触发非法指令。证据见 `evidence/2026-12-03-minraw-ok.log`；`hello_world`、`cmdline_args`、`filetest_simple` 回归通过（`evidence/2026-12-03-regression-smoke.log`）。
 - 2026-12-13：完成 Linux 进程模式：镜像中的 `.linux-abi` 清单决定 ABI；系统调用入口支持 6 个参数；按 Linux 约定构造 `argc/argv/envp/auxv` 启动栈；补齐启动所需的 `brk`、匿名 `mmap`、`set_tid_address` 和最小信号调用。`min_std hello world` 输出 `[B] argv = ["min_std", "hello", "world"]`；`min_eno` 收到 `-ENOSYS` 后内核继续运行。证据见 `evidence/2026-12-13-m2-*.log`。日志中的 `[linux]` 行是临时系统调用轨迹。
 - 2026-12-14：完成文件类调用：easy-fs 暴露文件大小/类型与目录项；`openat` 支持 Linux `O_*` 转换和根目录；`lseek`、`fstat`、`newfstatat`、`getdents64`、`writev` 可用。`min_file` 完成创建、写入、定位、读回、`fstat` 类型/大小检查和目录枚举。证据见 `evidence/2026-12-14-g3-*.log`。
-- 下一步：进程类调用（`clone`/`execve`/`wait4`/`exit_group`）与 busybox 的 `echo`/`cat`/`ls /`。
+- 2026-12-14：完成进程类调用与真实程序：`clone`/`execve`/`wait4`/`exit_group` 可用，`min_proc` 验证子进程回收；装载器支持 static-pie（ET_DYN）的非零 load bias；Alpine busybox 1.38.0-r9（riscv64 static-pie）的 `echo`、`cat /filex`、`ls /` 全部运行，`ls /` 的 66 个目录项与主机同版本 busybox 逐行一致。证据见 `evidence/2026-12-14-g4-*.log`。
+- 下一步：6.2 性能回归测量与 6.3 README/设计说明收尾，然后归档变更。

@@ -6,14 +6,14 @@
 //! process.
 
 use super::fs::{sys_close, sys_dup, sys_read, sys_write};
-use super::process::sys_exit;
+use super::process::{sys_execve, sys_exit, sys_fork, sys_getpid};
 use crate::config::PAGE_SIZE;
 use crate::fs::{File, FileMeta, OpenFlags, open_file};
 use crate::mm::{
     MapArea, MapPermission, MapType, UserBuffer, translated_byte_buffer, translated_ref,
     translated_refmut, translated_str,
 };
-use crate::task::{current_process, current_user_token};
+use crate::task::{current_process, current_user_token, suspend_current_and_run_next};
 use crate::timer::get_time_ms;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -24,9 +24,10 @@ const EBADF: isize = 9;
 const EINVAL: isize = 22;
 const ENOTDIR: isize = 20;
 const ESPIPE: isize = 29;
+const ECHILD: isize = 10;
 const ERANGE: isize = 34;
 const AT_FDCWD: isize = -100;
-const LINUX_SYSCALL_TRACE: bool = true;
+const LINUX_SYSCALL_TRACE: bool = false;
 
 const O_WRONLY: usize = 0x1;
 const O_RDWR: usize = 0x2;
@@ -99,7 +100,9 @@ pub fn syscall_linux(syscall_id: usize, args: [usize; 6]) -> isize {
         80 => sys_fstat(args[0], args[1] as *mut u8),
         // exit/exit_group
         93 | 94 => {
-            println!("[linux] exit code {}", args[0] as i32);
+            if LINUX_SYSCALL_TRACE {
+                println!("[linux] exit code {}", args[0] as i32);
+            }
             sys_exit(args[0] as i32)
         }
         // set_tid_address(tidptr): return the caller's tid
@@ -116,6 +119,11 @@ pub fn syscall_linux(syscall_id: usize, args: [usize; 6]) -> isize {
         135 => sys_rt_sigprocmask(args[1], args[2]),
         // getrlimit(resource, rlimit)
         163 => sys_getrlimit(args[0], args[1] as *mut LinuxRlimit),
+        // getpid / getppid
+        172 => sys_getpid(),
+        173 => sys_getppid(),
+        // getuid / geteuid / getgid / getegid
+        174..=177 => 0,
         // sysinfo: not implemented yet
         179 => -ENOSYS,
         // brk(addr)
@@ -135,11 +143,23 @@ pub fn syscall_linux(syscall_id: usize, args: [usize; 6]) -> isize {
         ),
         // mprotect(addr, len, prot): minimal stub
         226 => 0,
+        // clone(flags, stack, ptid, tls, ctid): fork-like subset
+        220 => sys_clone(args[0], args[1]),
+        // execve(path, argv, envp)
+        221 => sys_execve(
+            args[0] as *const u8,
+            args[1] as *const usize,
+            args[2] as *const usize,
+        ),
+        // wait4(pid, status, options, rusage)
+        260 => sys_wait4(args[0] as isize, args[1] as *mut i32, args[2]),
         _ => {
-            println!(
-                "[linux] unimplemented syscall nr={} args={:x?}",
-                syscall_id, args
-            );
+            if LINUX_SYSCALL_TRACE {
+                println!(
+                    "[linux] unimplemented syscall nr={} args={:x?}",
+                    syscall_id, args
+                );
+            }
             -ENOSYS
         }
     };
@@ -394,6 +414,64 @@ fn sys_getrlimit(_resource: usize, rlim: *mut LinuxRlimit) -> isize {
         max: 8 * 1024 * 1024,
     };
     0
+}
+
+fn sys_getppid() -> isize {
+    let process = current_process();
+    let parent = process
+        .inner_exclusive_access()
+        .parent
+        .as_ref()
+        .and_then(|parent| parent.upgrade());
+    parent.map(|parent| parent.getpid() as isize).unwrap_or(0)
+}
+
+fn sys_clone(flags: usize, child_stack: usize) -> isize {
+    const CLONE_VM: usize = 0x100;
+    const CLONE_THREAD: usize = 0x10000;
+    if flags & (CLONE_VM | CLONE_THREAD) != 0 || child_stack != 0 {
+        // Threads need a shared address space and a separate stack; the
+        // compatibility layer currently only supports fork-like clones.
+        return -ENOSYS;
+    }
+    sys_fork()
+}
+
+fn sys_wait4(pid: isize, status: *mut i32, options: usize) -> isize {
+    const WNOHANG: usize = 1;
+    loop {
+        let process = current_process();
+        let mut inner = process.inner_exclusive_access();
+        let has_child = inner
+            .children
+            .iter()
+            .any(|child| pid <= 0 || child.getpid() as isize == pid);
+        if !has_child {
+            return -ECHILD;
+        }
+        let zombie = inner.children.iter().enumerate().find(|(_, child)| {
+            (pid <= 0 || child.getpid() as isize == pid) && child.inner_exclusive_access().is_zombie
+        });
+        if let Some((index, _)) = zombie {
+            let child = inner.children.remove(index);
+            let child_pid = child.getpid();
+            let exit_code = child.inner_exclusive_access().exit_code;
+            if !status.is_null() {
+                let encoded = if exit_code < 0 {
+                    (-exit_code) & 0x7f
+                } else {
+                    (exit_code & 0xff) << 8
+                };
+                *translated_refmut(inner.memory_set.token(), status) = encoded;
+            }
+            return child_pid as isize;
+        }
+        drop(inner);
+        if options & WNOHANG != 0 {
+            return 0;
+        }
+        suspend_current_and_run_next();
+    }
 }
 
 fn sys_brk(new_break: usize) -> isize {

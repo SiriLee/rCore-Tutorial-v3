@@ -198,6 +198,15 @@ impl MemorySet {
         assert_eq!(magic, [0x7f, 0x45, 0x4c, 0x46], "invalid elf!");
         let ph_count = elf_header.pt2.ph_count();
         let ph_offset = elf_header.pt2.ph_offset();
+        // Static PIE executables are ET_DYN with virtual addresses relative
+        // to zero.  Load them at a non-zero base so that address zero stays
+        // unmapped and the self-relocation code can compute its load bias.
+        let load_bias = if elf_header.pt2.type_().as_type() == xmas_elf::header::Type::SharedObject
+        {
+            0x10000
+        } else {
+            0
+        };
         let mut phdr_addr = 0;
         let mut max_end_vpn = VirtPageNum(0);
         for i in 0..ph_count {
@@ -207,10 +216,12 @@ impl MemorySet {
                 // segment contains them.  Linux programs are normally built
                 // that way; record the address for AT_PHDR.
                 if ph.offset() <= ph_offset && ph_offset < ph.offset() + ph.file_size() {
-                    phdr_addr = ph.virtual_addr() as usize + (ph_offset - ph.offset()) as usize;
+                    phdr_addr =
+                        ph.virtual_addr() as usize + (ph_offset - ph.offset()) as usize + load_bias;
                 }
-                let start_va: VirtAddr = (ph.virtual_addr() as usize).into();
-                let end_va: VirtAddr = ((ph.virtual_addr() + ph.mem_size()) as usize).into();
+                let start_va: VirtAddr = (ph.virtual_addr() as usize + load_bias).into();
+                let end_va: VirtAddr =
+                    ((ph.virtual_addr() + ph.mem_size()) as usize + load_bias).into();
                 let mut map_perm = MapPermission::U;
                 let ph_flags = ph.flags();
                 if ph_flags.is_read() {
@@ -241,7 +252,7 @@ impl MemorySet {
         (
             memory_set,
             ElfInfo {
-                entry: elf.header.pt2.entry_point() as usize,
+                entry: load_bias + elf.header.pt2.entry_point() as usize,
                 ustack_base: user_stack_base,
                 brk,
                 phdr: phdr_addr,

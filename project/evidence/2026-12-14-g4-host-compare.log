@@ -1,0 +1,17 @@
+# G4 busybox host comparison (2026-12-14)
+
+rCore guest: Alpine busybox-static 1.38.0-r9 (riscv64, static-pie)
+Host baseline: Alpine busybox-static 1.38.0-r9 (x86_64)
+
+## echo
+rCore: hello
+host:  hello
+
+## cat /filex (file content is exactly 'hello', no trailing newline)
+rCore: hello
+host:  hello
+
+## ls /
+rCore entries: 66
+host entries:  66
+result: identical

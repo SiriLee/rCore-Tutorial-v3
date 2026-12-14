@@ -1,0 +1,323 @@
+[rustsbi] RustSBI version 0.3.1, adapting to RISC-V SBI v1.0.0
+.______       __    __      _______.___________.  _______..______   __
+|   _  \     |  |  |  |    /       |           | /       ||   _  \ |  |
+|  |_)  |    |  |  |  |   |   (----`---|  |----`|   (----`|  |_)  ||  |
+|      /     |  |  |  |    \   \       |  |      \   \    |   _  < |  |
+|  |\  \----.|  `--'  |.----)   |      |  |  .----)   |   |  |_)  ||  |
+| _| `._____| \______/ |_______/       |__|  |_______/    |______/ |__|
+[rustsbi] Implementation     : RustSBI-QEMU Version 0.2.0-alpha.2
+[rustsbi] Platform Name      : riscv-virtio,qemu
+[rustsbi] Platform SMP       : 1
+[rustsbi] Platform Memory    : 0x80000000..0x88000000
+[rustsbi] Boot HART          : 0
+[rustsbi] Device Tree Region : 0x87e00000..0x87e010f6
+[rustsbi] Firmware Address   : 0x80000000
+[rustsbi] Supervisor Address : 0x80200000
+[rustsbi] pmp01: 0x00000000..0x80000000 (-wr)
+[rustsbi] pmp02: 0x80000000..0x80200000 (---)
+[rustsbi] pmp03: 0x80200000..0x88000000 (xwr)
+[rustsbi] pmp04: 0x88000000..0x00000000 (-wr)
+[34m[ INFO] CLOCK_FREQ from device tree: 10000000[0m
+[34m[ INFO] KERN: init gpu[0m
+[34m[ INFO] Device features EDID | NOTIFY_ON_EMPTY | ANY_LAYOUT | RING_INDIRECT_DESC | RING_EVENT_IDX[0m
+[34m[ INFO] Config: Config { events_read: ReadOnly(Volatile(0)), num_scanouts: Volatile(1) }[0m
+[34m[ INFO] => RespDisplayInfo { header: CtrlHeader { hdr_type: OkDisplayInfo, flags: 0, fence_id: 0, ctx_id: 0, _padding: 0 }, rect: Rect { x: 0, y: 0, width: 1280, height: 800 }, enabled: 1, flags: 0 }[0m
+[34m[ INFO] KERN: init keyboard[0m
+[34m[ INFO] Device features: NOTIFY_ON_EMPTY | ANY_LAYOUT | RING_INDIRECT_DESC | RING_EVENT_IDX[0m
+[34m[ INFO] KERN: init mouse[0m
+[34m[ INFO] Device features: NOTIFY_ON_EMPTY | ANY_LAYOUT | RING_INDIRECT_DESC | RING_EVENT_IDX[0m
+[34m[ INFO] KERN: init trap[0m
+/**** APPS ****
+[34m[ INFO] device features: SEG_MAX | GEOMETRY | BLK_SIZE | SCSI | FLUSH | TOPOLOGY | CONFIG_WCE | DISCARD | WRITE_ZEROES | NOTIFY_ON_EMPTY | RING_INDIRECT_DESC | RING_EVENT_IDX[0m
+[34m[ INFO] config: BlkConfig { capacity: Volatile(65536), size_max: Volatile(0), seg_max: Volatile(254), cylinders: Volatile(65), heads: Volatile(16), sectors: Volatile(63), blk_size: Volatile(512), physical_block_exp: Volatile(0), alignment_offset: Volatile(0), min_io_size: Volatile(0), opt_io_size: Volatile(0) }[0m
+[34m[ INFO] found a block device of size 32768KB[0m
+peterson
+count_lines
+adder_peterson_yield
+eisenberg
+matrix
+min_file
+yield
+pipe_large_test
+min_std
+stack_overflow
+huge_write_mt
+fantastic_text
+adder_peterson_spin
+adder_mutex_blocking
+min_raw
+usertests
+mpsc_sem
+race_adder_arg
+threads
+cat
+random_num
+run_pipe_test
+sleep
+infloop
+sleep_simple
+priv_inst
+priv_csr
+adder_atomic
+adder
+adder_mutex_spin
+exit
+gui_move
+gui_tri
+gui_shape
+inputdev_event
+hello_world
+sync_sem
+condsync_condvar
+phil_din_mutex
+adder_simple_yield
+initproc
+busybox
+adder_simple_spin
+condsync_sem
+pipetest
+forktest_simple
+forktest2
+udp
+forktree
+threads_arg
+forktest
+gui_snake
+stackless_coroutine
+tcp_simplehttp
+user_shell
+stackful_coroutine
+store_fault
+min_eno
+barrier_fail
+min_proc
+cmdline_args
+filetest_simple
+until_timeout
+barrier_condvar
+huge_write
+filex
+**************/
+Rust user shell
+>> min_proc
+[linux] nr=220 a0=0x11 a1=0x0 a2=0x0 ret=4
+[linux] nr=221 a0=0x1019b a1=0x113e90 a2=0x113ea0 ret=0
+min_eno: calling unimplemented syscall 9999
+[linux] nr=64 a0=0x1 a1=0x10190 a2=0x2c ret=44
+[linux] unimplemented syscall nr=9999 args=[0, ffffffffffffffda, 2c, 0, 0, 0]
+[linux] nr=9999 a0=0x0 a1=0xffffffffffffffda a2=0x2c ret=-38
+min_eno: got -ENOSYS, kernel still alive
+[linux] nr=64 a0=0x1 a1=0x101bc a2=0x29 ret=41
+[linux] exit code 0
+[linux] nr=260 a0=0x4 a1=0x113ea0 a2=0x0 ret=4
+min_proc: clone/execve/wait4 passed
+[linux] nr=64 a0=0x1 a1=0x101ca a2=0x24 ret=36
+[linux] exit code 0
+>> min_file
+[linux] nr=56 a0=0xffffffffffffff9c a1=0x10238 a2=0x242 ret=3
+[linux] nr=64 a0=0x3 a1=0x10371 a2=0x5 ret=5
+[linux] nr=57 a0=0x3 a1=0x0 a2=0x0 ret=0
+[linux] nr=56 a0=0xffffffffffffff9c a1=0x10238 a2=0x0 ret=3
+[linux] nr=80 a0=0x3 a1=0x116968 a2=0x0 ret=0
+[linux] nr=63 a0=0x3 a1=0x1169e8 a2=0x8 ret=5
+[linux] nr=62 a0=0x3 a1=0x0 a2=0x0 ret=0
+[linux] nr=63 a0=0x3 a1=0x1169f0 a2=0x8 ret=5
+[linux] nr=57 a0=0x3 a1=0x0 a2=0x0 ret=0
+[linux] nr=56 a0=0xffffffffffffff9c a1=0x1023f a2=0x10000 ret=3
+[linux] nr=80 a0=0x3 a1=0x1169f8 a2=0x0 ret=0
+[linux] nr=61 a0=0x3 a1=0x116a78 a2=0x400 ret=1024
+[linux] nr=61 a0=0x3 a1=0x116a78 a2=0x400 ret=1024
+[linux] nr=61 a0=0x3 a1=0x116a78 a2=0x400 ret=248
+[linux] nr=57 a0=0x3 a1=0x0 a2=0x0 ret=0
+min_file: openat/write/lseek/read/fstat/getdents64 passed
+[linux] nr=64 a0=0x1 a1=0x103b4 a2=0x3a ret=58
+[linux] exit code 0
+>> busybox echo hello
+[linux] nr=96 a0=0x10cfb8 a1=0xe0 a2=0x7 ret=3
+[linux] nr=174 a0=0x20efed a1=0x2f a2=0x20efec ret=0
+[linux] nr=214 a0=0x0 a1=0x20efec a2=0x1 ret=1101824
+[linux] nr=214 a0=0x10f000 a1=0x20efec a2=0x1 ret=1110016
+[linux] nr=222 a0=0x10d000 a1=0x1000 a2=0x0 ret=1073741824
+[linux] nr=222 a0=0x0 a1=0x1000 a2=0x3 ret=1073745920
+hello
+[linux] nr=64 a0=0x1 a1=0x40001040 a2=0x6 ret=6
+[linux] nr=215 a0=0x40001000 a1=0x1000 a2=0x10e018 ret=0
+[linux] exit code 0
+>> busybox cat /filex
+[linux] nr=96 a0=0x10cfb8 a1=0xe0 a2=0x7 ret=3
+[linux] nr=174 a0=0x20efed a1=0x2f a2=0x20efec ret=0
+[linux] nr=56 a0=0xffffffffffffff9c a1=0x20eff9 a2=0x8000 ret=3
+[linux] unimplemented syscall nr=71 args=[1, 3, 0, 1000000, 1, 3]
+[linux] nr=71 a0=0x1 a1=0x3 a2=0x0 ret=-38
+[linux] nr=222 a0=0x0 a1=0x10000 a2=0x3 ret=1073741824
+[linux] nr=63 a0=0x3 a1=0x40000000 a2=0x10000 ret=5
+hello[linux] nr=64 a0=0x1 a1=0x40000000 a2=0x5 ret=5
+[linux] nr=63 a0=0x3 a1=0x40000000 a2=0x10000 ret=0
+[linux] nr=215 a0=0x40000000 a1=0x10000 a2=0x0 ret=0
+[linux] nr=57 a0=0x3 a1=0x0 a2=0x0 ret=0
+[linux] exit code 0
+>> busybox ls /
+[linux] nr=96 a0=0x10cfb8 a1=0xe0 a2=0x7 ret=3
+[linux] nr=174 a0=0x20eff3 a1=0x2f a2=0x20eff2 ret=0
+[linux] nr=113 a0=0x0 a1=0x20ed00 a2=0xc78bc ret=0
+[linux] unimplemented syscall nr=29 args=[0, 5413, 20ecb0, 20e660, ffff, ffffffffffffffff]
+[linux] nr=29 a0=0x0 a1=0x5413 a2=0x20ecb0 ret=-38
+[linux] unimplemented syscall nr=29 args=[1, 5413, 20ecf8, ffffffffffffffac, 0, 0]
+[linux] nr=29 a0=0x1 a1=0x5413 a2=0x20ecf8 ret=-38
+[linux] nr=214 a0=0x0 a1=0x20eff2 a2=0x1 ret=1101824
+[linux] nr=214 a0=0x10f000 a1=0x20eff2 a2=0x1 ret=1110016
+[linux] nr=222 a0=0x10d000 a1=0x1000 a2=0x0 ret=1073741824
+[linux] nr=222 a0=0x0 a1=0x1000 a2=0x3 ret=1073745920
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x20effe a2=0x20ebc0 ret=0
+[linux] nr=56 a0=0xffffffffffffff9c a1=0x20effe a2=0x98000 ret=3
+[linux] nr=25 a0=0x3 a1=0x2 a2=0x1 ret=0
+[linux] nr=222 a0=0x0 a1=0x2000 a2=0x3 ret=1073750016
+[linux] nr=61 a0=0x3 a1=0x40002048 a2=0x800 ret=2048
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001430 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001270 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001290 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001440 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001450 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001460 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001470 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400012b0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001480 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400012d0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400012f0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001310 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001330 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001350 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001490 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400014a0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400014b0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001370 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400014c0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400014d0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400014e0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001390 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400014f0 a2=0x20eb60 ret=0
+[linux] nr=222 a0=0x0 a1=0x1000 a2=0x3 ret=1073758208
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001500 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400013b0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001510 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001520 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400013d0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001530 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400013f0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001540 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001550 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001560 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001570 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40004830 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40004850 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001580 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40004870 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40004890 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400048b0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001590 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400015a0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400048d0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400048f0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400015b0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40004910 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400015c0 a2=0x20eb60 ret=0
+[linux] nr=222 a0=0x0 a1=0x1000 a2=0x3 ret=1073762304
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400015d0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400015e0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40004930 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400015f0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40001600 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40004950 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40004970 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40004a20 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40004990 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400049b0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40004a30 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400049d0 a2=0x20eb60 ret=0
+[linux] nr=61 a0=0x3 a1=0x40002048 a2=0x800 ret=248
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40004a40 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x400049f0 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40005830 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40005850 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40005870 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40004a50 a2=0x20eb60 ret=0
+[linux] nr=79 a0=0xffffffffffffff9c a1=0x40004a60 a2=0x20eb60 ret=0
+[linux] nr=61 a0=0x3 a1=0x40002048 a2=0x800 ret=0
+[linux] nr=57 a0=0x3 a1=0x0 a2=0x0 ret=0
+[linux] nr=215 a0=0x40002000 a1=0x2000 a2=0x10e0e0 ret=0
+[linux] nr=222 a0=0x0 a1=0x1000 a2=0x3 ret=1073766400
+[linux] unimplemented syscall nr=29 args=[1, 5413, 20ebd8, 20ec0f, 0, 10b210]
+[linux] nr=29 a0=0x1 a1=0x5413 a2=0x20ebd8 ret=-38
+adder
+[linux] nr=66 a0=0x1 a1=0x20eb80 a2=0x2 ret=6
+[linux] nr=215 a0=0x40004000 a1=0x1000 a2=0x10e4a0 ret=0
+[linux] nr=215 a0=0x40005000 a1=0x1000 a2=0x10e428 ret=0
+[linux] nr=215 a0=0x40006000 a1=0x1000 a2=0x10e0e0 ret=0
+adder_atomic
+adder_mutex_blocking
+adder_mutex_spin
+adder_peterson_spin
+adder_peterson_yield
+adder_simple_spin
+adder_simple_yield
+barrier_condvar
+barrier_fail
+busybox
+cat
+cmdline_args
+condsync_condvar
+condsync_sem
+count_lines
+eisenberg
+exit
+fantastic_text
+filetest_simple
+filex
+forktest
+forktest2
+forktest_simple
+forktree
+gui_move
+gui_shape
+gui_snake
+gui_tri
+hello_world
+huge_write
+huge_write_mt
+infloop
+initproc
+inputdev_event
+matrix
+min_eno
+min_file
+min_proc
+min_raw
+min_std
+mpsc_sem
+peterson
+phil_din_mutex
+pipe_large_test
+pipetest
+priv_csr
+priv_inst
+race_adder_arg
+random_num
+run_pipe_test
+sleep
+sleep_simple
+stack_overflow
+stackful_coroutine
+stackless_coroutine
+store_fault
+sync_sem
+tcp_simplehttp
+threads
+threads_arg
+udp
+until_timeout
+user_shell
+usertests
+yield
+[linux] nr=66 a0=0x1 a1=0x20ecd0 a2=0x2 ret=767
+[linux] exit code 0
+>> qemu-system-riscv64: terminating on signal 15 from pid 4 (timeout)

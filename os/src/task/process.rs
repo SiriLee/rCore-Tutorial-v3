@@ -153,6 +153,7 @@ fn init_linux_stack(
     token: usize,
     stack_top: usize,
     args: &[String],
+    envp: &[String],
     info: &ElfInfo,
 ) -> (usize, usize) {
     let mut sp = stack_top & !0xf;
@@ -166,6 +167,15 @@ fn init_linux_stack(
         arg_ptrs.push(sp);
     }
     arg_ptrs.reverse();
+
+    let mut env_ptrs = Vec::with_capacity(envp.len());
+    for env in envp.iter().rev() {
+        sp -= env.len() + 1;
+        put_bytes(token, sp, env.as_bytes());
+        *translated_refmut(token, (sp + env.len()) as *mut u8) = 0;
+        env_ptrs.push(sp);
+    }
+    env_ptrs.reverse();
 
     // AT_RANDOM points to 16 bytes of randomness.  A deterministic pattern is
     // sufficient for the prototype; the ABI only requires readable bytes.
@@ -198,9 +208,9 @@ fn init_linux_stack(
         (AT_NULL, 0),
     ];
 
-    // One NULL for envp, one NULL terminating argv, argc words for argv,
-    // and one word for argc itself.
-    let total = auxv.len() * 16 + 8 + 8 + args.len() * 8 + 8;
+    // One NULL for envp, the envp pointers, one NULL terminating argv, the
+    // argv pointers, and one word for argc itself.
+    let total = auxv.len() * 16 + 8 + envp.len() * 8 + 8 + args.len() * 8 + 8;
     let pad = (16 - total % 16) % 16;
     if pad != 0 {
         sp -= pad;
@@ -212,9 +222,13 @@ fn init_linux_stack(
         put_usize(token, sp, kind);
         put_usize(token, sp + 8, value);
     }
-    // empty environment
+    // environment terminator
     sp -= 8;
     put_usize(token, sp, 0);
+    for &ptr in env_ptrs.iter().rev() {
+        sp -= 8;
+        put_usize(token, sp, ptr);
+    }
     // argv terminator
     sp -= 8;
     put_usize(token, sp, 0);
@@ -298,7 +312,7 @@ impl ProcessControlBlock {
     }
 
     /// Only support processes with a single thread.
-    pub fn exec(self: &Arc<Self>, elf_data: &[u8], args: Vec<String>, abi: Abi) {
+    pub fn exec(self: &Arc<Self>, elf_data: &[u8], args: Vec<String>, envp: Vec<String>, abi: Abi) {
         assert_eq!(self.inner_exclusive_access().thread_count(), 1);
         // memory_set with elf program headers/trampoline/trap context/user stack
         let (memory_set, elf_info) = MemorySet::from_elf(elf_data);
@@ -322,7 +336,7 @@ impl ProcessControlBlock {
         let stack_top = task_inner.res.as_mut().unwrap().ustack_top();
         let (user_sp, argv_base) = match abi {
             Abi::RCore => init_rcore_stack(new_token, stack_top, &args),
-            Abi::Linux => init_linux_stack(new_token, stack_top, &args, &elf_info),
+            Abi::Linux => init_linux_stack(new_token, stack_top, &args, &envp, &elf_info),
         };
         // initialize trap_cx
         let mut trap_cx = TrapContext::app_init_context(

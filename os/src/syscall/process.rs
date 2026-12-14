@@ -43,35 +43,59 @@ pub fn sys_fork() -> isize {
     new_pid as isize
 }
 
-pub fn sys_exec(path: *const u8, mut args: *const usize) -> isize {
-    let token = current_user_token();
-    let path = translated_str(token, path);
-    let mut args_vec: Vec<String> = Vec::new();
+fn read_string_array(token: usize, mut array: *const usize) -> Vec<String> {
+    let mut result = Vec::new();
+    if array.is_null() {
+        return result;
+    }
     loop {
-        let arg_str_ptr = *translated_ref(token, args);
+        let arg_str_ptr = *translated_ref(token, array);
         if arg_str_ptr == 0 {
             break;
         }
-        args_vec.push(translated_str(token, arg_str_ptr as *const u8));
+        result.push(translated_str(token, arg_str_ptr as *const u8));
         unsafe {
-            args = args.add(1);
+            array = array.add(1);
         }
     }
-    let abi = if linux_abi_requested(path.as_str()) {
-        Abi::Linux
-    } else {
-        Abi::RCore
-    };
+    result
+}
+
+fn do_exec(
+    path: *const u8,
+    args: *const usize,
+    envp: *const usize,
+    abi_override: Option<Abi>,
+) -> isize {
+    let token = current_user_token();
+    let path = translated_str(token, path);
+    let args_vec = read_string_array(token, args);
+    let envp_vec = read_string_array(token, envp);
+    let abi = abi_override.unwrap_or_else(|| {
+        if linux_abi_requested(path.as_str()) {
+            Abi::Linux
+        } else {
+            Abi::RCore
+        }
+    });
     if let Some(app_inode) = open_file(path.as_str(), OpenFlags::RDONLY) {
         let all_data = app_inode.read_all();
         let process = current_process();
         let argc = args_vec.len();
-        process.exec(all_data.as_slice(), args_vec, abi);
+        process.exec(all_data.as_slice(), args_vec, envp_vec, abi);
         // return argc because cx.x[10] will be covered with it later
         if abi == Abi::Linux { 0 } else { argc as isize }
     } else {
         if abi == Abi::Linux { -ENOENT } else { -1 }
     }
+}
+
+pub fn sys_exec(path: *const u8, args: *const usize) -> isize {
+    do_exec(path, args, core::ptr::null(), None)
+}
+
+pub fn sys_execve(path: *const u8, argv: *const usize, envp: *const usize) -> isize {
+    do_exec(path, argv, envp, Some(Abi::Linux))
 }
 
 /// The image packer writes a small `.linux-abi` manifest listing programs
