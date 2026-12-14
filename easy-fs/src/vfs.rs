@@ -156,6 +156,47 @@ impl Inode {
         })
     }
 
+    pub fn size(&self) -> u32 {
+        self.read_disk_inode(|disk_inode| disk_inode.size)
+    }
+
+    pub fn is_dir(&self) -> bool {
+        self.read_disk_inode(|disk_inode| disk_inode.is_dir())
+    }
+
+    /// Return `(name, inode_number, is_dir)` for every entry in a directory.
+    pub fn readdir(&self) -> Vec<(String, u32, bool)> {
+        let fs = self.fs.lock();
+        let entries: Vec<(String, u32)> = self.read_disk_inode(|disk_inode| {
+            assert!(disk_inode.is_dir());
+            let file_count = (disk_inode.size as usize) / DIRENT_SZ;
+            let mut v = Vec::with_capacity(file_count);
+            for i in 0..file_count {
+                let mut dirent = DirEntry::empty();
+                assert_eq!(
+                    disk_inode.read_at(i * DIRENT_SZ, dirent.as_bytes_mut(), &self.block_device),
+                    DIRENT_SZ,
+                );
+                let inode_number = dirent.inode_number();
+                v.push((String::from(dirent.name()), inode_number));
+            }
+            v
+        });
+        // Query child inode types only after the parent directory's block
+        // cache lock has been released: several inodes share one block, so a
+        // nested lock on the same block would deadlock.
+        entries
+            .into_iter()
+            .map(|(name, inode_number)| {
+                let (block_id, block_offset) = fs.get_disk_inode_pos(inode_number);
+                let is_dir = get_block_cache(block_id as usize, Arc::clone(&self.block_device))
+                    .lock()
+                    .read(block_offset, |inode: &DiskInode| inode.is_dir());
+                (name, inode_number, is_dir)
+            })
+            .collect()
+    }
+
     pub fn read_at(&self, offset: usize, buf: &mut [u8]) -> usize {
         let _fs = self.fs.lock();
         self.read_disk_inode(|disk_inode| disk_inode.read_at(offset, buf, &self.block_device))

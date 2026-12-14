@@ -38,6 +38,7 @@ stage_linux_program() {
 
 stage_linux_program min_raw  "$PROJECT/build/min_raw"
 stage_linux_program min_eno  "$PROJECT/build/min_eno"
+stage_linux_program min_file "$PROJECT/build/min_file"
 stage_linux_program min_std  "$PROJECT/build/min_std"
 
 # Optional third-party programs (fetched manually, see third_party/README.md).

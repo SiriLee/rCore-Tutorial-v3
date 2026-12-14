@@ -1,4 +1,4 @@
-use super::File;
+use super::{DirEntryInfo, File, FileMeta};
 use crate::drivers::BLOCK_DEVICE;
 use crate::mm::UserBuffer;
 use crate::sync::UPIntrFreeCell;
@@ -86,6 +86,15 @@ impl OpenFlags {
 
 pub fn open_file(name: &str, flags: OpenFlags) -> Option<Arc<OSInode>> {
     let (readable, writable) = flags.read_write();
+    let name = name.trim_start_matches('/');
+    if name.is_empty() || name == "." {
+        // The root directory is a valid open target (needed by `ls /`).
+        return Some(Arc::new(OSInode::new(
+            readable,
+            writable,
+            Arc::clone(&ROOT_INODE),
+        )));
+    }
     if flags.contains(OpenFlags::CREATE) {
         if let Some(inode) = ROOT_INODE.find(name) {
             // clear size
@@ -137,5 +146,48 @@ impl File for OSInode {
             total_write_size += write_size;
         }
         total_write_size
+    }
+    fn seek(&self, offset: isize, whence: usize) -> isize {
+        let mut inner = self.inner.exclusive_access();
+        let base = match whence {
+            0 => 0,                           // SEEK_SET
+            1 => inner.offset as isize,       // SEEK_CUR
+            2 => inner.inode.size() as isize, // SEEK_END
+            _ => return -22,                  // EINVAL
+        };
+        let new_offset = base + offset;
+        if new_offset < 0 {
+            return -22;
+        }
+        inner.offset = new_offset as usize;
+        new_offset
+    }
+    fn metadata(&self) -> Option<FileMeta> {
+        let inner = self.inner.exclusive_access();
+        Some(FileMeta {
+            size: inner.inode.size() as u64,
+            is_dir: inner.inode.is_dir(),
+        })
+    }
+    fn readdir(&self) -> Option<(usize, Vec<DirEntryInfo>)> {
+        let inner = self.inner.exclusive_access();
+        if !inner.inode.is_dir() {
+            return None;
+        }
+        let entries = inner.inode.readdir();
+        let start = inner.offset.min(entries.len());
+        let infos = entries
+            .into_iter()
+            .skip(start)
+            .map(|(name, ino, is_dir)| DirEntryInfo {
+                ino: ino as u64,
+                name,
+                is_dir,
+            })
+            .collect();
+        Some((start, infos))
+    }
+    fn set_offset(&self, offset: usize) {
+        self.inner.exclusive_access().offset = offset;
     }
 }
