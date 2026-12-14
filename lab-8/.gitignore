@@ -1,0 +1,4 @@
+/target/
+/kernel-qemu.elf
+/kernel.asm
+/disk.img
